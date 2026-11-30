@@ -30,6 +30,7 @@ fun StatusIndicators(
     connectivityMode: ConnectivityMode,
     gpsData: GpsData,
     onToggleConnectivityMode: () -> Unit,
+    onPromptLocationSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -84,6 +85,11 @@ fun StatusIndicators(
             modifier = Modifier
                 .clip(RoundedCornerShape(16.dp))
                 .background(Color(0xCC111827))
+                .clickable {
+                    if (!gpsLocked) {
+                        onPromptLocationSettings()
+                    }
+                }
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

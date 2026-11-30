@@ -67,6 +67,8 @@ data class CameraUiState(
     val mapThumbnail: Bitmap? = null,
     val mapTileType: MapTileType = MapTileType.GOOGLE_STREET,
     val currentZoomRatio: Float = 1.0f,
+    val minZoomRatio: Float = 0.25f,
+    val maxZoomRatio: Float = 10.0f,
     val isCapturing: Boolean = false,
     val isRecording: Boolean = false,
     val isRecordingPaused: Boolean = false,
@@ -300,8 +302,19 @@ class CameraViewModel @Inject constructor(
     }
 
     fun setZoomRatio(ratio: Float) {
-        cameraController.setZoomRatio(ratio)
-        _uiState.update { it.copy(currentZoomRatio = ratio) }
+        val min = cameraController.minZoomRatio
+        val max = cameraController.maxZoomRatio
+        val clamped = ratio.coerceIn(min, max)
+        cameraController.setZoomRatio(clamped)
+        _uiState.update { it.copy(currentZoomRatio = clamped, minZoomRatio = min, maxZoomRatio = max) }
+    }
+
+    fun onLocationSettingsEnabled() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(errorMessage = "Location accuracy enabled") }
+            delay(1500L)
+            _uiState.update { if (it.errorMessage == "Location accuracy enabled") it.copy(errorMessage = null) else it }
+        }
     }
 
     fun cycleMapTileType() {

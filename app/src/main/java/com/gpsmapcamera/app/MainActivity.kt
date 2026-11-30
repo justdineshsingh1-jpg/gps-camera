@@ -1,10 +1,15 @@
 package com.gpsmapcamera.app
 
 import android.Manifest
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
@@ -33,6 +38,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.google.android.gms.common.api.ResolvableApiException
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.LocationSettingsRequest
+import com.google.android.gms.location.Priority
 import com.gpsmapcamera.app.core.data.GalleryRepository
 import com.gpsmapcamera.app.ui.camera.CameraScreen
 import com.gpsmapcamera.app.ui.camera.CameraViewModel
@@ -63,6 +73,14 @@ class MainActivity : ComponentActivity() {
     private var hasPermissions by mutableStateOf(false)
     private var currentDestination by mutableStateOf(AppDestination.CAMERA)
 
+    private val locationSettingsLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK) {
+            cameraViewModel.onLocationSettingsEnabled()
+        }
+    }
+
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
@@ -70,6 +88,9 @@ class MainActivity : ComponentActivity() {
         val locationGranted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
                 results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         hasPermissions = cameraGranted && locationGranted
+        if (hasPermissions) {
+            checkLocationSettingsIfDisabled()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -87,7 +108,8 @@ class MainActivity : ComponentActivity() {
                             AppDestination.CAMERA -> {
                                 CameraScreen(
                                     viewModel = cameraViewModel,
-                                    onOpenGallery = { currentDestination = AppDestination.GALLERY }
+                                    onOpenGallery = { currentDestination = AppDestination.GALLERY },
+                                    onPromptLocationSettings = { promptLocationAccuracySettings() }
                                 )
                             }
                             AppDestination.GALLERY -> {
@@ -107,12 +129,62 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (hasPermissions && currentDestination == AppDestination.CAMERA) {
+            checkLocationSettingsIfDisabled()
+        }
+    }
+
+    fun promptLocationAccuracySettings() {
+        val locationRequest = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L).build()
+        val builder = LocationSettingsRequest.Builder()
+            .addLocationRequest(locationRequest)
+            .setAlwaysShow(true)
+
+        val client = LocationServices.getSettingsClient(this)
+        client.checkLocationSettings(builder.build())
+            .addOnFailureListener { exception ->
+                if (exception is ResolvableApiException) {
+                    try {
+                        val intentSenderRequest = IntentSenderRequest.Builder(exception.resolution).build()
+                        locationSettingsLauncher.launch(intentSenderRequest)
+                    } catch (e: Exception) {
+                        try {
+                            startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                        } catch (_: Exception) {}
+                    }
+                } else {
+                    try {
+                        startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                    } catch (_: Exception) {}
+                }
+            }
+    }
+
+    private fun isLocationDisabled(): Boolean {
+        val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            !lm.isLocationEnabled
+        } else {
+            !lm.isProviderEnabled(LocationManager.GPS_PROVIDER) &&
+                    !lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        }
+    }
+
+    private fun checkLocationSettingsIfDisabled() {
+        if (isLocationDisabled()) {
+            promptLocationAccuracySettings()
+        }
+    }
+
     private fun checkAndRequestPermissions() {
         val allGranted = requiredPermissions.all { perm ->
             ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED
         }
         if (allGranted) {
             hasPermissions = true
+            checkLocationSettingsIfDisabled()
         } else {
             permissionLauncher.launch(requiredPermissions)
         }

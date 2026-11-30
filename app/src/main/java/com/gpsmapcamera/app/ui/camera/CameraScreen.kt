@@ -102,6 +102,7 @@ import kotlin.math.roundToInt
 fun CameraScreen(
     viewModel: CameraViewModel,
     onOpenGallery: () -> Unit,
+    onPromptLocationSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -194,7 +195,9 @@ fun CameraScreen(
                 }
                 .pointerInput(Unit) {
                     detectTransformGestures { _, _, zoom, _ ->
-                        val newRatio = (uiState.currentZoomRatio * zoom).coerceIn(1.0f, 6.0f)
+                        val minR = uiState.minZoomRatio.coerceAtLeast(0.25f)
+                        val maxR = uiState.maxZoomRatio.coerceAtMost(10.0f)
+                        val newRatio = (uiState.currentZoomRatio * zoom).coerceIn(minR, maxR)
                         viewModel.setZoomRatio(newRatio)
                     }
                 }
@@ -243,7 +246,8 @@ fun CameraScreen(
                 networkStatus = uiState.networkStatus,
                 connectivityMode = uiState.connectivityMode,
                 gpsData = uiState.gpsData,
-                onToggleConnectivityMode = { viewModel.toggleConnectivityMode() }
+                onToggleConnectivityMode = { viewModel.toggleConnectivityMode() },
+                onPromptLocationSettings = onPromptLocationSettings
             )
 
             // Video Recording Banner
@@ -430,7 +434,7 @@ fun CameraScreen(
             Spacer(modifier = Modifier.height(4.dp))
 
             Column(modifier = Modifier.padding(horizontal = 14.dp)) {
-                // 1x, 2x, 3x Quick Zoom Pill
+                // 0.25x - 10x Quick Zoom Pills & Custom Pinch-to-Zoom Dynamic Indicator
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -438,20 +442,33 @@ fun CameraScreen(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val allZoomPresets = listOf(
+                        0.5f to "0.5x",
+                        1.0f to "1x",
+                        2.0f to "2x",
+                        3.0f to "3x",
+                        5.0f to "5x",
+                        10.0f to "10x"
+                    )
+                    val activePresets = allZoomPresets.filter { (r, _) ->
+                        r >= uiState.minZoomRatio * 0.9f && r <= uiState.maxZoomRatio * 1.05f
+                    }
+                    val isPresetSelected = activePresets.any { kotlin.math.abs(uiState.currentZoomRatio - it.first) < 0.12f }
+
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(20.dp))
                             .background(Color(0x99000000))
                             .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(20.dp))
                             .padding(horizontal = 6.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        listOf(1.0f to "1x", 2.0f to "2x", 3.0f to "3x").forEach { (ratio, label) ->
-                            val isSelected = kotlin.math.abs(uiState.currentZoomRatio - ratio) < 0.25f
+                        activePresets.forEach { (ratio, label) ->
+                            val isSelected = kotlin.math.abs(uiState.currentZoomRatio - ratio) < 0.12f
                             Box(
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .size(30.dp)
                                     .clip(CircleShape)
                                     .background(if (isSelected) Color(0xFFFFD54F) else Color.Transparent)
                                     .clickable { viewModel.setZoomRatio(ratio) },
@@ -460,7 +477,24 @@ fun CameraScreen(
                                 Text(
                                     text = label,
                                     color = if (isSelected) Color.Black else Color.White,
-                                    fontSize = 12.sp,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        if (!isPresetSelected) {
+                            Box(
+                                modifier = Modifier
+                                    .height(30.dp)
+                                    .clip(RoundedCornerShape(15.dp))
+                                    .background(Color(0xFFFFD54F))
+                                    .padding(horizontal = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = String.format(Locale.US, "%.1fx", uiState.currentZoomRatio),
+                                    color = Color.Black,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }

@@ -271,8 +271,22 @@ class CameraController @Inject constructor(
         camera?.cameraControl?.setLinearZoom(zoom.coerceIn(0f, 1f))
     }
 
+    val minZoomRatio: Float
+        get() = (camera?.cameraInfo?.zoomState?.value?.minZoomRatio ?: 0.5f).coerceAtLeast(0.25f)
+
+    val maxZoomRatio: Float
+        get() = (camera?.cameraInfo?.zoomState?.value?.maxZoomRatio ?: 10.0f).coerceAtMost(10.0f)
+
     fun setZoomRatio(ratio: Float) {
-        camera?.cameraControl?.setZoomRatio(ratio.coerceIn(1f, 8f))
+        val zoomState = camera?.cameraInfo?.zoomState?.value
+        val minHw = zoomState?.minZoomRatio ?: 0.25f
+        val maxHw = zoomState?.maxZoomRatio ?: 10.0f
+        val safeMin = maxOf(0.25f, minHw)
+        val safeMax = minOf(10.0f, maxHw)
+        val clamped = ratio.coerceIn(safeMin, safeMax)
+        try {
+            camera?.cameraControl?.setZoomRatio(clamped)
+        } catch (_: Exception) {}
     }
 
     fun getZoomRatio(): Float {
