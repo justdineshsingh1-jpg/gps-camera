@@ -125,14 +125,27 @@ class AppUpdateManager @Inject constructor(
 
         val assets = json.optJSONArray("assets")
         if (assets != null) {
+            var fallbackUrl = ""
+            var fallbackSize = 0L
             for (i in 0 until assets.length()) {
                 val asset = assets.getJSONObject(i)
                 val name = asset.optString("name", "")
                 if (name.endsWith(".apk", ignoreCase = true)) {
-                    downloadUrl = asset.optString("browser_download_url", "")
-                    apkSize = asset.optLong("size", 0L)
-                    break
+                    val url = asset.optString("browser_download_url", "")
+                    val size = asset.optLong("size", 0L)
+                    if (!name.contains("debug", ignoreCase = true)) {
+                        downloadUrl = url
+                        apkSize = size
+                        break
+                    } else if (fallbackUrl.isBlank()) {
+                        fallbackUrl = url
+                        fallbackSize = size
+                    }
                 }
+            }
+            if (downloadUrl.isBlank()) {
+                downloadUrl = fallbackUrl
+                apkSize = fallbackSize
             }
         }
 
