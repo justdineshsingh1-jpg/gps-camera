@@ -20,6 +20,9 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceOrientedMeteringPointFactory
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.extensions.ExtensionMode
 import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -76,6 +79,10 @@ class CameraController @Inject constructor(
         private set
     var isNightMode: Boolean = false
         private set
+    var isVideoMode: Boolean = false
+        private set
+    private var desiredZoomRatio: Float = 1.0f
+    private var isTorchEnabled: Boolean = false
 
     private var orientationEventListener: OrientationEventListener? = null
     private val _orientationLock = MutableStateFlow(OrientationLockMode.PORTRAIT)
@@ -189,6 +196,16 @@ class CameraController @Inject constructor(
         }, ContextCompat.getMainExecutor(context))
     }
 
+    fun setVideoMode(videoMode: Boolean, lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
+        if (isVideoMode == videoMode &&
+            ((videoMode && videoCapture != null) || (!videoMode && imageCapture != null))
+        ) {
+            return
+        }
+        isVideoMode = videoMode
+        bindCameraUseCases(lifecycleOwner, previewView)
+    }
+
     fun bindCameraUseCases(
         lifecycleOwner: LifecycleOwner,
         previewView: PreviewView
@@ -197,51 +214,64 @@ class CameraController @Inject constructor(
         val baseSelector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
 
         // 1. Configure standard Preview
-        val previewBuilder = Preview.Builder()
-        preview = previewBuilder.build().also {
+        preview = Preview.Builder().build().also {
             it.setSurfaceProvider(previewView.surfaceProvider)
         }
 
-        // 2. Configure standard ImageCapture (High Quality, Flash Mode & Physical Device Target Rotation)
-        val imageCaptureBuilder = ImageCapture.Builder()
-            .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
-            .setFlashMode(flashMode)
-            .setTargetRotation(currentTargetRotation)
-
-        imageCapture = imageCaptureBuilder.build()
-
-        // 3. Configure VideoCapture with Physical Device Target Rotation
-        val recorder = Recorder.Builder()
-            .setQualitySelector(QualitySelector.from(Quality.HD, FallbackStrategy.higherQualityOrLowerThan(Quality.SD)))
-            .build()
-        videoCapture = VideoCapture.Builder(recorder)
-            .setTargetRotation(currentTargetRotation)
-            .build()
-
-        // 4. Bind camera use cases with standard baseSelector
-        // VideoCapture and ImageCapture together are fully supported on baseSelector.
+        // Bind strictly the active mode's use cases (2 streams instead of 3) so hardware
+        // ImageCapture keeps full sensor resolution, ZSL, and multi-frame HDR/denoise without
+        // CameraX StreamSharing downgrading photos to 720p video buffers.
         try {
             provider.unbindAll()
-            camera = provider.bindToLifecycle(
-                lifecycleOwner,
-                baseSelector,
-                preview,
-                imageCapture,
-                videoCapture
-            )
-        } catch (e: Exception) {
-            // Fallback for limited hardware devices that do not support 3 concurrent streams: bind preview + imageCapture
-            try {
-                provider.unbindAll()
+            if (!isVideoMode) {
+                val photoResolutionSelector = ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                    .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
+                    .build()
+
+                imageCapture = ImageCapture.Builder()
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                    .setResolutionSelector(photoResolutionSelector)
+                    .setJpegQuality(98)
+                    .setFlashMode(flashMode)
+                    .setTargetRotation(currentTargetRotation)
+                    .build()
+                videoCapture = null
+
                 camera = provider.bindToLifecycle(
                     lifecycleOwner,
                     baseSelector,
                     preview,
                     imageCapture
                 )
-            } catch (fallbackEx: Exception) {
-                fallbackEx.printStackTrace()
+            } else {
+                val recorder = Recorder.Builder()
+                    .setQualitySelector(
+                        QualitySelector.from(
+                            Quality.FHD,
+                            FallbackStrategy.higherQualityOrLowerThan(Quality.HD)
+                        )
+                    )
+                    .build()
+                videoCapture = VideoCapture.Builder(recorder)
+                    .setTargetRotation(currentTargetRotation)
+                    .build()
+                imageCapture = null
+
+                camera = provider.bindToLifecycle(
+                    lifecycleOwner,
+                    baseSelector,
+                    preview,
+                    videoCapture
+                )
             }
+
+            setZoomRatio(desiredZoomRatio)
+            if (isTorchEnabled) {
+                camera?.cameraControl?.enableTorch(true)
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
         }
     }
 
@@ -251,6 +281,8 @@ class CameraController @Inject constructor(
         } else {
             CameraSelector.LENS_FACING_BACK
         }
+        desiredZoomRatio = 1.0f
+        isTorchEnabled = false
         bindCameraUseCases(lifecycleOwner, previewView)
     }
 
@@ -260,6 +292,7 @@ class CameraController @Inject constructor(
     }
 
     fun toggleTorch(enable: Boolean) {
+        isTorchEnabled = enable
         camera?.cameraControl?.enableTorch(enable)
     }
 
@@ -284,6 +317,7 @@ class CameraController @Inject constructor(
         val safeMin = maxOf(0.25f, minHw)
         val safeMax = minOf(10.0f, maxHw)
         val clamped = ratio.coerceIn(safeMin, safeMax)
+        desiredZoomRatio = clamped
         try {
             camera?.cameraControl?.setZoomRatio(clamped)
         } catch (_: Exception) {}
@@ -357,32 +391,40 @@ class CameraController @Inject constructor(
             }
         }
 
-        capture.takePicture(
-            cameraExecutor,
-            object : ImageCapture.OnImageCapturedCallback() {
-                override fun onCaptureSuccess(image: ImageProxy) {
-                    restoreVolume()
-                    try {
-                        val rotationDegrees = image.imageInfo.rotationDegrees
-                        val bitmap = imageProxyToBitmap(image, rotationDegrees, lensFacing == CameraSelector.LENS_FACING_FRONT)
-                        image.close()
-                        continuation.resume(bitmap)
-                    } catch (e: Exception) {
-                        image.close()
+        fun attemptCapture(retriesLeft: Int) {
+            capture.takePicture(
+                cameraExecutor,
+                object : ImageCapture.OnImageCapturedCallback() {
+                    override fun onCaptureSuccess(image: ImageProxy) {
+                        restoreVolume()
+                        try {
+                            val rotationDegrees = image.imageInfo.rotationDegrees
+                            val bitmap = imageProxyToBitmap(image, rotationDegrees, lensFacing == CameraSelector.LENS_FACING_FRONT)
+                            image.close()
+                            if (continuation.isActive) continuation.resume(bitmap)
+                        } catch (e: Throwable) {
+                            image.close()
+                            val recovered = fallbackBitmap?.let { rotateFallbackIfNeeded(it) }
+                                ?: Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
+                            if (continuation.isActive) continuation.resume(recovered)
+                        }
+                    }
+
+                    override fun onError(exception: ImageCaptureException) {
+                        if (retriesLeft > 0) {
+                            attemptCapture(retriesLeft - 1)
+                            return
+                        }
+                        restoreVolume()
                         val recovered = fallbackBitmap?.let { rotateFallbackIfNeeded(it) }
                             ?: Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
-                        continuation.resume(recovered)
+                        if (continuation.isActive) continuation.resume(recovered)
                     }
                 }
+            )
+        }
 
-                override fun onError(exception: ImageCaptureException) {
-                    restoreVolume()
-                    val recovered = fallbackBitmap?.let { rotateFallbackIfNeeded(it) }
-                        ?: Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
-                    continuation.resume(recovered)
-                }
-            }
-        )
+        attemptCapture(retriesLeft = 1)
     }
 
     private fun rotateFallbackIfNeeded(bitmap: Bitmap): Bitmap {
@@ -434,24 +476,46 @@ class CameraController @Inject constructor(
         val buffer: ByteBuffer = planeProxy.buffer
         val bytes = ByteArray(buffer.remaining())
         buffer.get(bytes)
-        val originalBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
 
-        val matrix = Matrix().apply {
-            postRotate(rotationDegrees.toFloat())
-            if (isFrontCamera) {
-                // Mirror front camera photo horizontally
-                postScale(-1f, 1f)
+        val needsTransform = rotationDegrees != 0 || isFrontCamera
+
+        fun decodeWithSampleSize(sampleSize: Int): Bitmap {
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inMutable = !needsTransform
             }
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                ?: throw IllegalStateException("Failed to decode captured JPEG")
+
+            if (!needsTransform) {
+                return decoded
+            }
+
+            val matrix = Matrix().apply {
+                if (rotationDegrees != 0) postRotate(rotationDegrees.toFloat())
+                if (isFrontCamera) postScale(-1f, 1f)
+            }
+            val transformed = Bitmap.createBitmap(
+                decoded,
+                0,
+                0,
+                decoded.width,
+                decoded.height,
+                matrix,
+                true
+            )
+            if (transformed !== decoded) {
+                decoded.recycle()
+            }
+            return transformed
         }
 
-        return Bitmap.createBitmap(
-            originalBitmap,
-            0,
-            0,
-            originalBitmap.width,
-            originalBitmap.height,
-            matrix,
-            true
-        )
+        return try {
+            decodeWithSampleSize(1)
+        } catch (oom: OutOfMemoryError) {
+            System.gc()
+            decodeWithSampleSize(2)
+        }
     }
 }

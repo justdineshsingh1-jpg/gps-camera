@@ -334,15 +334,35 @@ class CameraViewModel @Inject constructor(
         }
     }
 
-    fun setCameraMode(mode: CameraMode) {
+    fun setCameraMode(
+        mode: CameraMode,
+        lifecycleOwner: LifecycleOwner? = null,
+        previewView: PreviewView? = null
+    ) {
         if (_uiState.value.isRecording) return
         _uiState.update { it.copy(cameraMode = mode) }
+        if (lifecycleOwner != null && previewView != null) {
+            cameraController.setVideoMode(mode == CameraMode.VIDEO, lifecycleOwner, previewView)
+            _uiState.update {
+                it.copy(
+                    minZoomRatio = cameraController.minZoomRatio,
+                    maxZoomRatio = cameraController.maxZoomRatio,
+                    currentZoomRatio = cameraController.getZoomRatio()
+                )
+            }
+        }
     }
 
     fun initializeCamera(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
         viewModelScope.launch {
             try {
                 cameraController.initializeCamera(lifecycleOwner, previewView)
+                _uiState.update {
+                    it.copy(
+                        minZoomRatio = cameraController.minZoomRatio,
+                        maxZoomRatio = cameraController.maxZoomRatio
+                    )
+                }
             } catch (e: Exception) {
                 _uiState.update { it.copy(errorMessage = "Camera initialization failed: ${e.message}") }
             }
@@ -352,6 +372,13 @@ class CameraViewModel @Inject constructor(
     fun switchCamera(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
         if (_uiState.value.isRecording) return
         cameraController.switchCamera(lifecycleOwner, previewView)
+        _uiState.update {
+            it.copy(
+                currentZoomRatio = 1.0f,
+                minZoomRatio = cameraController.minZoomRatio,
+                maxZoomRatio = cameraController.maxZoomRatio
+            )
+        }
     }
 
     fun toggleConnectivityMode() {
@@ -474,7 +501,11 @@ class CameraViewModel @Inject constructor(
 
                 var rawBitmap = cameraController.capturePhoto(fallbackBitmap)
                 if (currentState.isNightMode) {
-                    rawBitmap = NightEnhancer.enhanceLowLight(rawBitmap)
+                    val enhanced = NightEnhancer.enhanceLowLight(rawBitmap)
+                    if (enhanced !== rawBitmap) {
+                        rawBitmap.recycle()
+                        rawBitmap = enhanced
+                    }
                 }
 
                 // Immediately resolve address right before stamping to ensure freshest location stamp
@@ -503,7 +534,8 @@ class CameraViewModel @Inject constructor(
                     showQr = currentState.showQr,
                     useDms = currentState.useDms,
                     watermarkText = STAMP_BRAND,
-                    brandLogo = brandLogo
+                    brandLogo = brandLogo,
+                    allowInPlace = true
                 )
 
                 val saveResult = mediaStorageManager.saveStampedPhoto(stampedBitmap, freshGpsData)

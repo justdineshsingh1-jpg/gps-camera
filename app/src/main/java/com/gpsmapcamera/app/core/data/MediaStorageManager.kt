@@ -28,7 +28,7 @@ class MediaStorageManager @Inject constructor(
     suspend fun saveStampedPhoto(
         bitmap: Bitmap,
         gpsData: GpsData,
-        quality: Int = 95
+        quality: Int = 96
     ): Result<Uri> = withContext(Dispatchers.IO) {
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(gpsData.timestamp))
         val fileName = "GPSMAP_${timestamp}.jpg"

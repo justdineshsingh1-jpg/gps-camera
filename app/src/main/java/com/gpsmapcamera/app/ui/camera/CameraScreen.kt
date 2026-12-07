@@ -516,7 +516,7 @@ fun CameraScreen(
                             fontWeight = if (uiState.cameraMode == CameraMode.PHOTO) FontWeight.Bold else FontWeight.Normal,
                             fontSize = 13.sp,
                             modifier = Modifier
-                                .clickable { viewModel.setCameraMode(CameraMode.PHOTO) }
+                                .clickable { viewModel.setCameraMode(CameraMode.PHOTO, lifecycleOwner, previewView) }
                                 .padding(horizontal = 16.dp, vertical = 4.dp)
                         )
                         Text(
@@ -525,7 +525,7 @@ fun CameraScreen(
                             fontWeight = if (uiState.cameraMode == CameraMode.VIDEO) FontWeight.Bold else FontWeight.Normal,
                             fontSize = 13.sp,
                             modifier = Modifier
-                                .clickable { viewModel.setCameraMode(CameraMode.VIDEO) }
+                                .clickable { viewModel.setCameraMode(CameraMode.VIDEO, lifecycleOwner, previewView) }
                                 .padding(horizontal = 16.dp, vertical = 4.dp)
                         )
                     }

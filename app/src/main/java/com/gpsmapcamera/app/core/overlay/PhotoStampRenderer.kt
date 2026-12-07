@@ -43,9 +43,14 @@ object PhotoStampRenderer {
         showQr: Boolean = true,
         useDms: Boolean = false,
         watermarkText: String = "GPS Map Camera",
-        brandLogo: Bitmap? = null
+        brandLogo: Bitmap? = null,
+        allowInPlace: Boolean = false
     ): Bitmap {
-        val result = sourceBitmap.copy(Bitmap.Config.ARGB_8888, true)
+        val result = if (allowInPlace && sourceBitmap.isMutable && sourceBitmap.config == Bitmap.Config.ARGB_8888) {
+            sourceBitmap
+        } else {
+            sourceBitmap.copy(Bitmap.Config.ARGB_8888, true)
+        }
         val canvas = Canvas(result)
         drawStamp(
             canvas, result.width.toFloat(), result.height.toFloat(),
