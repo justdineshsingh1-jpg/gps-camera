@@ -256,24 +256,158 @@ object NortheastOfflineDatabase {
         NortheastPlace("Peren", "Peren", "Peren", "Nagaland", "797101", 25.5167, 93.7333),
 
         // =========================================================================
-        // MANIPUR : Imphal Valley & Hill Districts
+        // MANIPUR : Imphal Valley, Hill Districts & Remote Villages (All 16 Districts)
         // =========================================================================
-        NortheastPlace("Kangla, Imphal", "Imphal", "Imphal West", "Manipur", "795001", 24.8089, 93.9421),
+        // Imphal West
+        NortheastPlace("Kangla Fort, Imphal", "Imphal", "Imphal West", "Manipur", "795001", 24.8089, 93.9421),
         NortheastPlace("Thangal Bazar, Imphal", "Imphal", "Imphal West", "Manipur", "795001", 24.8170, 93.9368),
+        NortheastPlace("Lamphelpat, RIMS", "Imphal", "Imphal West", "Manipur", "795004", 24.8265, 93.9228),
         NortheastPlace("Singjamei, Imphal", "Imphal", "Imphal West", "Manipur", "795008", 24.7833, 93.9333),
-        NortheastPlace("Porompat, Imphal East", "Imphal", "Imphal East", "Manipur", "795005", 24.8215, 93.9621),
-        NortheastPlace("Moirang, Loktak Lake", "Moirang", "Bishnupur", "Manipur", "795133", 24.4989, 93.7712),
-        NortheastPlace("Bishnupur", "Bishnupur", "Bishnupur", "Manipur", "795126", 24.6322, 93.7612),
-        NortheastPlace("Thoubal", "Thoubal", "Thoubal", "Manipur", "795138", 24.6369, 93.9964),
-        NortheastPlace("Kakching", "Kakching", "Kakching", "Manipur", "795103", 24.4833, 93.9833),
+        NortheastPlace("Langjing, Imphal", "Imphal", "Imphal West", "Manipur", "795113", 24.8135, 93.8925),
+        NortheastPlace("Patsoi, NH 37", "Patsoi", "Imphal West", "Manipur", "795113", 24.8112, 93.8545),
+        NortheastPlace("Tulihal, Imphal Airport", "Imphal", "Imphal West", "Manipur", "795140", 24.7600, 93.8967),
+        NortheastPlace("Wangoi", "Wangoi", "Imphal West", "Manipur", "795009", 24.6562, 93.8895),
+        NortheastPlace("Mayang Imphal", "Mayang Imphal", "Imphal West", "Manipur", "795132", 24.6142, 93.8768),
+        NortheastPlace("Sekmai, NH 2", "Sekmai", "Imphal West", "Manipur", "795136", 24.9612, 93.8845),
+        NortheastPlace("Lamsang", "Lamsang", "Imphal West", "Manipur", "795146", 24.8645, 93.8412),
+        NortheastPlace("Samurou", "Samurou", "Imphal West", "Manipur", "795009", 24.6825, 93.9025),
+        NortheastPlace("Hiyangthang", "Hiyangthang", "Imphal West", "Manipur", "795009", 24.7245, 93.9145),
+        NortheastPlace("Khumbong", "Khumbong", "Imphal West", "Manipur", "795113", 24.8125, 93.8025),
+
+        // Imphal East
+        NortheastPlace("Porompat, JNIMS", "Imphal", "Imphal East", "Manipur", "795005", 24.8215, 93.9621),
+        NortheastPlace("Khurai, Lamlong", "Imphal", "Imphal East", "Manipur", "795010", 24.8342, 93.9548),
+        NortheastPlace("Chingmeirong, Mantripukhri", "Imphal", "Imphal East", "Manipur", "795002", 24.8445, 93.9435),
+        NortheastPlace("Heingang", "Heingang", "Imphal East", "Manipur", "795002", 24.8685, 93.9512),
+        NortheastPlace("Sawombung", "Sawombung", "Imphal East", "Manipur", "795010", 24.8695, 94.0185),
+        NortheastPlace("Sagolmang", "Sagolmang", "Imphal East", "Manipur", "795114", 24.9485, 94.0412),
+        NortheastPlace("Lamlai", "Lamlai", "Imphal East", "Manipur", "795010", 24.8412, 94.0845),
+        NortheastPlace("Yaingangpokpi", "Yaingangpokpi", "Imphal East", "Manipur", "795145", 24.9185, 94.1385),
+        NortheastPlace("Andro Heritage Village", "Andro", "Imphal East", "Manipur", "795149", 24.7325, 94.0485),
+        NortheastPlace("Keirao Bitra", "Keirao", "Imphal East", "Manipur", "795008", 24.7545, 93.9885),
+        NortheastPlace("Irong Chesaba", "Irong", "Imphal East", "Manipur", "795130", 24.7125, 93.9725),
+
+        // Bishnupur
+        NortheastPlace("Bishnupur Town", "Bishnupur", "Bishnupur", "Manipur", "795126", 24.6322, 93.7612),
+        NortheastPlace("Moirang, INA Memorial", "Moirang", "Bishnupur", "Manipur", "795133", 24.4989, 93.7712),
+        NortheastPlace("Nambol Bazar", "Nambol", "Bishnupur", "Manipur", "795134", 24.7145, 93.8385),
+        NortheastPlace("Oinam", "Oinam", "Bishnupur", "Manipur", "795134", 24.6785, 93.8012),
+        NortheastPlace("Ningthoukhong", "Ningthoukhong", "Bishnupur", "Manipur", "795126", 24.5765, 93.7685),
+        NortheastPlace("Phubala", "Phubala", "Bishnupur", "Manipur", "795133", 24.5385, 93.7695),
+        NortheastPlace("Thanga Island, Loktak Lake", "Thanga", "Bishnupur", "Manipur", "795133", 24.5245, 93.8285),
+        NortheastPlace("Kumbi", "Kumbi", "Bishnupur", "Manipur", "795133", 24.4265, 93.7985),
+        NortheastPlace("Kwakta", "Kwakta", "Bishnupur", "Manipur", "795133", 24.4385, 93.7412),
+
+        // Thoubal & Kakching
+        NortheastPlace("Thoubal Town", "Thoubal", "Thoubal", "Manipur", "795138", 24.6369, 93.9964),
+        NortheastPlace("Lilong Bazar", "Lilong", "Thoubal", "Manipur", "795130", 24.7212, 93.9385),
+        NortheastPlace("Yairipok", "Yairipok", "Thoubal", "Manipur", "795149", 24.6685, 94.0612),
+        NortheastPlace("Wangjing", "Wangjing", "Thoubal", "Manipur", "795148", 24.5985, 94.0285),
+        NortheastPlace("Heirok", "Heirok", "Thoubal", "Manipur", "795148", 24.5912, 94.0885),
+        NortheastPlace("Khongjom War Memorial", "Khongjom", "Thoubal", "Manipur", "795148", 24.5465, 94.0245),
+        NortheastPlace("Tentha", "Tentha", "Thoubal", "Manipur", "795138", 24.5685, 93.9785),
+        NortheastPlace("Kakching Town", "Kakching", "Kakching", "Manipur", "795103", 24.4833, 93.9833),
+        NortheastPlace("Pallel, NH 102", "Pallel", "Kakching", "Manipur", "795135", 24.4585, 94.0345),
+        NortheastPlace("Waikhong", "Waikhong", "Kakching", "Manipur", "795103", 24.4045, 93.9512),
+        NortheastPlace("Hiyanglam", "Hiyanglam", "Kakching", "Manipur", "795103", 24.4385, 93.9185),
+        NortheastPlace("Sugnu", "Sugnu", "Kakching", "Manipur", "795101", 24.2945, 93.8845),
+
+        // Churachandpur (Lamka)
         NortheastPlace("Churachandpur (Lamka)", "Churachandpur", "Churachandpur", "Manipur", "795128", 24.3333, 93.6833),
-        NortheastPlace("Ukhrul, Shirui Peak", "Ukhrul", "Ukhrul", "Manipur", "795142", 25.1167, 94.3667),
-        NortheastPlace("Senapati", "Senapati", "Senapati", "Manipur", "795106", 25.2667, 94.0167),
-        NortheastPlace("Kangpokpi", "Kangpokpi", "Kangpokpi", "Manipur", "795129", 25.1500, 93.9667),
-        NortheastPlace("Tamenglong", "Tamenglong", "Tamenglong", "Manipur", "795141", 24.9833, 93.5000),
-        NortheastPlace("Chandel", "Chandel", "Chandel", "Manipur", "795127", 24.3167, 94.0000),
-        NortheastPlace("Moreh Border", "Moreh", "Tengnoupal", "Manipur", "795131", 24.2503, 94.3056),
-        NortheastPlace("Jiribam", "Jiribam", "Jiribam", "Manipur", "795116", 24.8000, 93.1167),
+        NortheastPlace("Tuibong", "Churachandpur", "Churachandpur", "Manipur", "795128", 24.3495, 93.7045),
+        NortheastPlace("Saikot", "Saikot", "Churachandpur", "Manipur", "795128", 24.3112, 93.7145),
+        NortheastPlace("Kangvai", "Kangvai", "Churachandpur", "Manipur", "795128", 24.4145, 93.7112),
+        NortheastPlace("Samulamlan", "Samulamlan", "Churachandpur", "Manipur", "795128", 24.4425, 93.6485),
+        NortheastPlace("Henglep", "Henglep", "Churachandpur", "Manipur", "795128", 24.4625, 93.4512),
+        NortheastPlace("Sangaikot", "Sangaikot", "Churachandpur", "Manipur", "795128", 24.2345, 93.7685),
+        NortheastPlace("Singngat", "Singngat", "Churachandpur", "Manipur", "795139", 24.1425, 93.5685),
+        NortheastPlace("Behiang Border", "Behiang", "Churachandpur", "Manipur", "795139", 24.0285, 93.4945),
+        NortheastPlace("Suangdoh", "Suangdoh", "Churachandpur", "Manipur", "795139", 24.1185, 93.4045),
+        NortheastPlace("Mualnuam", "Mualnuam", "Churachandpur", "Manipur", "795139", 24.2125, 93.3685),
+
+        // Pherzawl (Remote Southwestern Hills)
+        NortheastPlace("Pherzawl HQ", "Pherzawl", "Pherzawl", "Manipur", "795143", 24.2585, 93.1925),
+        NortheastPlace("Thanlon", "Thanlon", "Pherzawl", "Manipur", "795143", 24.2812, 93.2985),
+        NortheastPlace("Parbung", "Parbung", "Pherzawl", "Manipur", "795143", 24.2085, 93.1245),
+        NortheastPlace("Tipaimukh", "Tipaimukh", "Pherzawl", "Manipur", "795143", 24.2345, 93.0212),
+        NortheastPlace("Lungthulien", "Lungthulien", "Pherzawl", "Manipur", "795143", 24.1612, 93.2412),
+        NortheastPlace("Vangai Range, Damdei", "Vangai", "Pherzawl", "Manipur", "795116", 24.5145, 93.1485),
+
+        // Ukhrul & Kamjong (Remote Eastern Hills)
+        NortheastPlace("Ukhrul, Hunphun", "Ukhrul", "Ukhrul", "Manipur", "795142", 25.1167, 94.3667),
+        NortheastPlace("Shirui Peak", "Shirui", "Ukhrul", "Manipur", "795142", 25.1285, 94.4325),
+        NortheastPlace("Hundung", "Hundung", "Ukhrul", "Manipur", "795142", 25.0685, 94.3412),
+        NortheastPlace("Litan, Ukhrul Rd", "Litan", "Ukhrul", "Manipur", "795145", 24.9512, 94.2185),
+        NortheastPlace("Talloi", "Talloi", "Ukhrul", "Manipur", "795142", 25.1985, 94.2812),
+        NortheastPlace("Lungchong Maiphei", "Lungchong", "Ukhrul", "Manipur", "795142", 25.1845, 94.1812),
+        NortheastPlace("Chingai", "Chingai", "Ukhrul", "Manipur", "795142", 25.3245, 94.4612),
+        NortheastPlace("Nungbi Khullen", "Nungbi", "Ukhrul", "Manipur", "795142", 25.2485, 94.4145),
+        NortheastPlace("Khangkhui Khullen", "Khangkhui", "Ukhrul", "Manipur", "795142", 25.0845, 94.4385),
+        NortheastPlace("Jessami", "Jessami", "Ukhrul", "Manipur", "795142", 25.6385, 94.5445),
+        NortheastPlace("Kamjong HQ", "Kamjong", "Kamjong", "Manipur", "795145", 24.8545, 94.5112),
+        NortheastPlace("Shangshak", "Shangshak", "Kamjong", "Manipur", "795142", 24.9845, 94.3512),
+        NortheastPlace("Phungyar", "Phungyar", "Kamjong", "Manipur", "795145", 24.9185, 94.3412),
+        NortheastPlace("Kasom Khullen", "Kasom Khullen", "Kamjong", "Manipur", "795145", 24.7112, 94.2545),
+        NortheastPlace("Chassad", "Chassad", "Kamjong", "Manipur", "795145", 24.7745, 94.5245),
+        NortheastPlace("Sahamphung", "Sahamphung", "Kamjong", "Manipur", "795145", 24.9385, 94.5685),
+
+        // Senapati & Kangpokpi (Northern Hills & NH 2)
+        NortheastPlace("Senapati Town", "Senapati", "Senapati", "Manipur", "795106", 25.2667, 94.0167),
+        NortheastPlace("Karong", "Karong", "Senapati", "Manipur", "795107", 25.3012, 94.0412),
+        NortheastPlace("Maram Bazar", "Maram", "Senapati", "Manipur", "795105", 25.3985, 94.0945),
+        NortheastPlace("Tadubi", "Tadubi", "Senapati", "Manipur", "795104", 25.4985, 94.1345),
+        NortheastPlace("Mao Gate", "Mao", "Senapati", "Manipur", "795150", 25.5245, 94.1385),
+        NortheastPlace("Songsong", "Songsong", "Senapati", "Manipur", "795150", 25.5012, 94.1645),
+        NortheastPlace("Purul Akutpa", "Purul", "Senapati", "Manipur", "795104", 25.3885, 94.2412),
+        NortheastPlace("Paomata", "Paomata", "Senapati", "Manipur", "795104", 25.4385, 94.2812),
+        NortheastPlace("Laii", "Laii", "Senapati", "Manipur", "795104", 25.4945, 94.3412),
+        NortheastPlace("Phaibung Khullen", "Phaibung", "Senapati", "Manipur", "795104", 25.3185, 94.2585),
+        NortheastPlace("Willong", "Willong", "Senapati", "Manipur", "795105", 25.3685, 93.9285),
+        NortheastPlace("Kangpokpi Town", "Kangpokpi", "Kangpokpi", "Manipur", "795129", 25.1500, 93.9667),
+        NortheastPlace("Sapormeina", "Sapormeina", "Kangpokpi", "Manipur", "795107", 25.0745, 93.9245),
+        NortheastPlace("Motbung", "Motbung", "Kangpokpi", "Manipur", "795107", 25.0085, 93.9085),
+        NortheastPlace("Keithelmanbi", "Keithelmanbi", "Kangpokpi", "Manipur", "795129", 25.1185, 93.9412),
+        NortheastPlace("Saikul", "Saikul", "Kangpokpi", "Manipur", "795118", 24.9945, 94.0345),
+        NortheastPlace("Saitu Gamphazol", "Saitu", "Kangpokpi", "Manipur", "795107", 24.9985, 93.8412),
+        NortheastPlace("T Waichong", "Waichong", "Kangpokpi", "Manipur", "795129", 25.2185, 93.7485),
+        NortheastPlace("Champhai, Kangpokpi", "Champhai", "Kangpokpi", "Manipur", "795129", 25.1045, 93.8612),
+        NortheastPlace("Island Block", "Island", "Kangpokpi", "Manipur", "795118", 25.0912, 94.1045),
+
+        // Tamenglong & Noney (Remote Western Hills)
+        NortheastPlace("Tamenglong HQ", "Tamenglong", "Tamenglong", "Manipur", "795141", 24.9833, 93.5000),
+        NortheastPlace("Tamei", "Tamei", "Tamenglong", "Manipur", "795125", 25.1845, 93.6612),
+        NortheastPlace("Tousem", "Tousem", "Tamenglong", "Manipur", "795141", 25.0785, 93.2645),
+        NortheastPlace("Oinamlong", "Oinamlong", "Tamenglong", "Manipur", "795141", 24.8945, 93.3145),
+        NortheastPlace("Magulong", "Magulong", "Tamenglong", "Manipur", "795125", 25.2585, 93.5145),
+        NortheastPlace("Azuram", "Azuram", "Tamenglong", "Manipur", "795141", 24.9812, 93.3812),
+        NortheastPlace("Noney (Longmai)", "Noney", "Noney", "Manipur", "795159", 24.8612, 93.6185),
+        NortheastPlace("Nungba", "Nungba", "Noney", "Manipur", "795147", 24.7545, 93.4245),
+        NortheastPlace("Khoupum Valley", "Khoupum", "Noney", "Manipur", "795147", 24.6612, 93.5385),
+        NortheastPlace("Haochong", "Haochong", "Noney", "Manipur", "795159", 24.9185, 93.6345),
+        NortheastPlace("Tupul", "Tupul", "Noney", "Manipur", "795159", 24.8245, 93.6712),
+        NortheastPlace("Awangkhul", "Awangkhul", "Noney", "Manipur", "795159", 24.8112, 93.5145),
+        NortheastPlace("Kotlen", "Kotlen", "Noney", "Manipur", "795113", 24.8285, 93.7485),
+
+        // Chandel & Tengnoupal (Southeastern Border Hills)
+        NortheastPlace("Chandel HQ", "Chandel", "Chandel", "Manipur", "795127", 24.3167, 94.0000),
+        NortheastPlace("Chakpikarong", "Chakpikarong", "Chandel", "Manipur", "795102", 24.1945, 93.9045),
+        NortheastPlace("Sajik Tampak", "Sajik Tampak", "Chandel", "Manipur", "795102", 24.0412, 93.8612),
+        NortheastPlace("Khengjoy", "Khengjoy", "Chandel", "Manipur", "795127", 24.1485, 94.0412),
+        NortheastPlace("Kana Valley, Molcham", "Molcham", "Chandel", "Manipur", "795127", 24.0645, 94.0845),
+        NortheastPlace("Mombi", "Mombi", "Chandel", "Manipur", "795102", 24.1845, 93.9612),
+        NortheastPlace("Tengnoupal HQ", "Tengnoupal", "Tengnoupal", "Manipur", "795131", 24.3845, 94.1512),
+        NortheastPlace("Moreh Border Town", "Moreh", "Tengnoupal", "Manipur", "795131", 24.2503, 94.3056),
+        NortheastPlace("Khudengthabi", "Khudengthabi", "Tengnoupal", "Manipur", "795131", 24.3185, 94.2345),
+        NortheastPlace("Machi", "Machi", "Tengnoupal", "Manipur", "795135", 24.5185, 94.1245),
+        NortheastPlace("Kwatha", "Kwatha", "Tengnoupal", "Manipur", "795131", 24.3345, 94.2745),
+
+        // Jiribam (Western Gateway)
+        NortheastPlace("Jiribam Town", "Jiribam", "Jiribam", "Manipur", "795116", 24.8000, 93.1167),
+        NortheastPlace("Borobekra", "Borobekra", "Jiribam", "Manipur", "795116", 24.6485, 93.1245),
+        NortheastPlace("Jirighat", "Jirighat", "Jiribam", "Manipur", "795116", 24.8145, 93.1045),
+        NortheastPlace("Jakuradhor", "Jakuradhor", "Jiribam", "Manipur", "795116", 24.6885, 93.1485),
+        NortheastPlace("Uchathol", "Uchathol", "Jiribam", "Manipur", "795116", 24.7545, 93.1412),
+        NortheastPlace("Latingkhal", "Latingkhal", "Jiribam", "Manipur", "795116", 24.7145, 93.1845),
 
         // =========================================================================
         // MIZORAM : Ridges & Border Hills
@@ -625,16 +759,25 @@ object NortheastOfflineDatabase {
             } else {
                 ", ${nearestPlace.city}"
             }
+            val districtPart = if (nearestPlace.district.isNotBlank() &&
+                !nearestPlace.name.contains(nearestPlace.district, ignoreCase = true) &&
+                !nearestPlace.city.equals(nearestPlace.district, ignoreCase = true) &&
+                !nearestPlace.district.equals(nearestPlace.state, ignoreCase = true)
+            ) {
+                ", ${nearestPlace.district}"
+            } else {
+                ""
+            }
 
             val formatted = if (minDistanceKm < 0.005) {
                 // Within 5 meters of exact landmark node center
-                "$shortCode, ${nearestPlace.name}$cityPart, ${nearestPlace.state} ${nearestPlace.pincode}, India"
+                "$shortCode, ${nearestPlace.name}$cityPart$districtPart, ${nearestPlace.state} ${nearestPlace.pincode}, India"
             } else {
                 // Dynamically display exact distance and cardinal direction so walking even a few steps visibly changes the address!
                 val distMeters = (minDistanceKm * 1000).roundToInt()
                 val dir = getCardinalDirection(nearestPlace.latitude, nearestPlace.longitude, latitude, longitude)
                 val distStr = if (distMeters < 1000) "${distMeters}m" else String.format(Locale.US, "%.1f km", minDistanceKm)
-                "$shortCode, $distStr $dir of ${nearestPlace.name}$cityPart, ${nearestPlace.state} ${nearestPlace.pincode}, India"
+                "$shortCode, $distStr $dir of ${nearestPlace.name}$cityPart$districtPart, ${nearestPlace.state} ${nearestPlace.pincode}, India"
             }
 
             ResolvedAddress(

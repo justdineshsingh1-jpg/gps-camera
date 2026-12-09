@@ -16,6 +16,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,11 +31,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.Image
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cameraswitch
+import androidx.compose.material.icons.rounded.EditLocationAlt
 import androidx.compose.material.icons.rounded.Exposure
 import androidx.compose.material.icons.rounded.FlashAuto
 import androidx.compose.material.icons.rounded.FlashOff
@@ -102,6 +105,7 @@ import kotlin.math.roundToInt
 fun CameraScreen(
     viewModel: CameraViewModel,
     onOpenGallery: () -> Unit,
+    onOpenEditAddress: () -> Unit = {},
     onPromptLocationSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -290,10 +294,23 @@ fun CameraScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // Edit / Save Custom Address (Locked Coordinates)
+                ControlPill(
+                    icon = Icons.Rounded.EditLocationAlt,
+                    label = if (uiState.activeCustomAddressId != null) "CUSTOM" else "ADDR",
+                    tint = if (uiState.activeCustomAddressId != null) CameraColors.Amber else Color.White,
+                    active = uiState.activeCustomAddressId != null,
+                    activeColor = CameraColors.Amber,
+                    onClick = onOpenEditAddress
+                )
+
+                Spacer(modifier = Modifier.size(8.dp))
+
                 // Orientation Mode Cycle (PORTRAIT -> AUTO -> LANDSCAPE)
                 val (orientIcon, orientLabel) = when (orientationLock) {
                     OrientationLockMode.PORTRAIT -> Icons.Rounded.StayCurrentPortrait to "PORT"
@@ -415,9 +432,11 @@ fun CameraScreen(
         ) {
             // Live stamp: the exact bitmap PhotoStampRenderer burns into the photo, drawn at the
             // preview's full width, so preview and saved stamp match in layout, size and elements.
+            // Tapping the live stamp also opens Edit Address cleanly.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clickable { onOpenEditAddress() }
                     .onSizeChanged { viewModel.setPreviewStampWidth(it.width) }
             ) {
                 previewStamp?.let { stamp ->

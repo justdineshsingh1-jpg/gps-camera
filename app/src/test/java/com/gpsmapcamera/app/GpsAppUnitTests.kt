@@ -141,4 +141,74 @@ class GpsAppUnitTests {
         val moved = base.copy(addressLine = "Kalitakuchi, Guwahati")
         assertTrue(sp.displayData(base) != sp.displayData(moved))
     }
+
+    @Test
+    fun testManipurRemoteOfflineDatabase_Resolution() {
+        // Remote hill subdivisions across Manipur districts
+        val henglep = com.gpsmapcamera.app.core.geocoder.NortheastOfflineDatabase.resolveOffline(24.4625, 93.4512)
+        assertEquals("Manipur", henglep?.state)
+        assertTrue("Must contain Henglep & Churachandpur & 795128",
+            henglep?.formattedAddress?.contains("Henglep") == true &&
+                henglep.formattedAddress.contains("Churachandpur") &&
+                henglep.formattedAddress.contains("795128"))
+
+        val pherzawl = com.gpsmapcamera.app.core.geocoder.NortheastOfflineDatabase.resolveOffline(24.2585, 93.1925)
+        assertEquals("Manipur", pherzawl?.state)
+        assertTrue("Must contain Pherzawl & 795143",
+            pherzawl?.formattedAddress?.contains("Pherzawl") == true && pherzawl.formattedAddress.contains("795143"))
+
+        val noney = com.gpsmapcamera.app.core.geocoder.NortheastOfflineDatabase.resolveOffline(24.8612, 93.6185)
+        assertEquals("Manipur", noney?.state)
+        assertTrue("Must contain Noney", noney?.formattedAddress?.contains("Noney") == true)
+    }
+
+    @Test
+    fun testCustomAddressMatcher_GeofenceAndDetectedFallback() {
+        val siteA = com.gpsmapcamera.app.core.data.local.CustomAddress(
+            id = 1L,
+            name = "Site A",
+            addressLine = "Substation Ward 3, Henglep",
+            city = "Henglep",
+            state = "Manipur",
+            country = "India",
+            anchorLatitude = 24.462500,
+            anchorLongitude = 93.451200,
+            radiusMeters = 50
+        )
+        val siteB = com.gpsmapcamera.app.core.data.local.CustomAddress(
+            id = 2L,
+            name = "Site B",
+            addressLine = "Tower 12, Pherzawl",
+            city = "Pherzawl",
+            state = "Manipur",
+            country = "India",
+            anchorLatitude = 24.258500,
+            anchorLongitude = 93.192500,
+            radiusMeters = 100
+        )
+
+        // Inside 50m radius of Site A (~15m away) -> selects Site A
+        val nearA = com.gpsmapcamera.app.core.geocoder.CustomAddressMatcher.findMatchingCustomAddress(
+            24.462620, 93.451200, listOf(siteA, siteB), preferredCustomId = 1L
+        )
+        assertEquals(1L, nearA?.id)
+
+        // Moved ~500m away from Site A -> outside 50m radius -> returns null (auto Detected address)
+        val outsideA = com.gpsmapcamera.app.core.geocoder.CustomAddressMatcher.findMatchingCustomAddress(
+            24.467000, 93.451200, listOf(siteA, siteB), preferredCustomId = 1L
+        )
+        assertEquals(null, outsideA)
+
+        // Explicitly switched back to Detected address -> returns null even inside Site A
+        val forcedDetected = com.gpsmapcamera.app.core.geocoder.CustomAddressMatcher.findMatchingCustomAddress(
+            24.462500, 93.451200, listOf(siteA, siteB), preferredCustomId = null, forceDetectedOnly = true
+        )
+        assertEquals(null, forcedDetected)
+
+        // Arrived inside Site B -> switches to Site B automatically
+        val atB = com.gpsmapcamera.app.core.geocoder.CustomAddressMatcher.findMatchingCustomAddress(
+            24.258600, 93.192500, listOf(siteA, siteB)
+        )
+        assertEquals(2L, atB?.id)
+    }
 }

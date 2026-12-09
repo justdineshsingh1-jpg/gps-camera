@@ -8,6 +8,7 @@ import android.location.LocationManager
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +46,7 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.LocationSettingsRequest
 import com.google.android.gms.location.Priority
 import com.gpsmapcamera.app.core.data.GalleryRepository
+import com.gpsmapcamera.app.ui.address.EditAddressScreen
 import com.gpsmapcamera.app.ui.camera.CameraScreen
 import com.gpsmapcamera.app.ui.camera.CameraViewModel
 import com.gpsmapcamera.app.ui.gallery.GalleryScreen
@@ -52,7 +55,8 @@ import javax.inject.Inject
 
 enum class AppDestination {
     CAMERA,
-    GALLERY
+    GALLERY,
+    EDIT_ADDRESS
 }
 
 @AndroidEntryPoint
@@ -109,13 +113,36 @@ class MainActivity : ComponentActivity() {
                                 CameraScreen(
                                     viewModel = cameraViewModel,
                                     onOpenGallery = { currentDestination = AppDestination.GALLERY },
+                                    onOpenEditAddress = { currentDestination = AppDestination.EDIT_ADDRESS },
                                     onPromptLocationSettings = { promptLocationAccuracySettings() }
                                 )
                             }
                             AppDestination.GALLERY -> {
+                                BackHandler { currentDestination = AppDestination.CAMERA }
                                 GalleryScreen(
                                     galleryRepository = galleryRepository,
                                     onBackToCamera = { currentDestination = AppDestination.CAMERA }
+                                )
+                            }
+                            AppDestination.EDIT_ADDRESS -> {
+                                BackHandler { currentDestination = AppDestination.CAMERA }
+                                val uiState by cameraViewModel.uiState.collectAsState()
+                                val savedAddresses by cameraViewModel.savedCustomAddresses.collectAsState()
+                                EditAddressScreen(
+                                    currentLatitude = uiState.gpsData.latitude,
+                                    currentLongitude = uiState.gpsData.longitude,
+                                    detectedAddressLine = uiState.detectedAddressLine ?: uiState.gpsData.addressLine,
+                                    detectedCity = uiState.detectedCity ?: uiState.gpsData.city,
+                                    detectedState = uiState.detectedState ?: uiState.gpsData.state,
+                                    detectedCountry = uiState.detectedCountry ?: uiState.gpsData.country,
+                                    mapThumbnail = uiState.mapThumbnail,
+                                    savedAddresses = savedAddresses,
+                                    activeCustomAddressId = uiState.activeCustomAddressId,
+                                    onSelectDetected = { cameraViewModel.selectDetectedAddress() },
+                                    onSelectCustom = { cameraViewModel.selectCustomAddress(it) },
+                                    onSaveCustom = { cameraViewModel.saveCustomAddress(it) },
+                                    onDeleteCustom = { cameraViewModel.deleteCustomAddress(it) },
+                                    onBack = { currentDestination = AppDestination.CAMERA }
                                 )
                             }
                         }

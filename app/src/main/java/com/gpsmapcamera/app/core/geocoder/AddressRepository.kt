@@ -7,9 +7,15 @@ import android.location.Location
 import android.os.Build
 import com.gpsmapcamera.app.core.data.local.AddressDao
 import com.gpsmapcamera.app.core.data.local.CachedAddress
+import com.gpsmapcamera.app.core.data.local.CustomAddress
+import com.gpsmapcamera.app.core.data.local.CustomAddressDao
 import com.gpsmapcamera.app.core.location.OpenLocationCode
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -23,23 +29,121 @@ data class ResolvedAddress(
     val city: String?,
     val state: String?,
     val country: String?,
-    val isFromCache: Boolean = false
+    val isFromCache: Boolean = false,
+    val customAddressId: Long? = null
 )
 
 @Singleton
 class AddressRepository @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val addressDao: AddressDao
+    private val addressDao: AddressDao,
+    private val customAddressDao: CustomAddressDao
 ) {
     private val geocoder by lazy { Geocoder(context, Locale.getDefault()) }
 
+    val savedCustomAddresses: Flow<List<CustomAddress>> = customAddressDao.observeAll()
+
+    private val _activeCustomAddressId = MutableStateFlow<Long?>(null)
+    val activeCustomAddressId: StateFlow<Long?> = _activeCustomAddressId.asStateFlow()
+
+    private val _forceDetectedOnly = MutableStateFlow(false)
+    val forceDetectedOnly: StateFlow<Boolean> = _forceDetectedOnly.asStateFlow()
+
+    private var forcedDetectedLat: Double = 0.0
+    private var forcedDetectedLon: Double = 0.0
+
+    fun selectCustomAddress(id: Long) {
+        _forceDetectedOnly.value = false
+        _activeCustomAddressId.value = id
+    }
+
+    fun selectDetectedAddress(currentLat: Double = 0.0, currentLon: Double = 0.0) {
+        _activeCustomAddressId.value = null
+        _forceDetectedOnly.value = true
+        forcedDetectedLat = currentLat
+        forcedDetectedLon = currentLon
+    }
+
+    suspend fun saveCustomAddress(address: CustomAddress, selectNow: Boolean = true): Long = withContext(Dispatchers.IO) {
+        val stamped = address.copy(updatedAt = System.currentTimeMillis())
+        val savedId = if (stamped.id > 0L) {
+            customAddressDao.update(stamped)
+            stamped.id
+        } else {
+            customAddressDao.insert(stamped)
+        }
+        if (selectNow) {
+            _forceDetectedOnly.value = false
+            _activeCustomAddressId.value = savedId
+        }
+        savedId
+    }
+
+    suspend fun deleteCustomAddress(address: CustomAddress) = withContext(Dispatchers.IO) {
+        customAddressDao.delete(address)
+        if (_activeCustomAddressId.value == address.id) {
+            _activeCustomAddressId.value = null
+        }
+    }
+
     /**
      * Resolves the address in a layered fashion:
+     * 0. Custom geofenced address override (if active or within radiusMeters of locked anchor).
      * 1. Online: Native Geocoder with 2-second timeout.
-     * 2. Offline: Room database cache if within ~100 meters.
-     * 3. Final Fallback: Coordinates + Plus Code.
+     * 2. Offline: Embedded regional database (Assam, Manipur, Meghalaya, etc.).
+     * 3. Offline: Room database cache if within ~35 meters.
+     * 4. Final Fallback: Plus Code.
      */
     suspend fun resolveAddress(
+        latitude: Double,
+        longitude: Double,
+        isOnline: Boolean
+    ): ResolvedAddress = withContext(Dispatchers.IO) {
+        if (latitude == 0.0 && longitude == 0.0) {
+            return@withContext ResolvedAddress("Acquiring GPS...", null, null, null)
+        }
+
+        // If the agent moved >50m away from where they clicked "Detected address",
+        // re-enable automatic geofence matching for saved custom sites along their route.
+        if (_forceDetectedOnly.value && forcedDetectedLat != 0.0) {
+            val movedFromOverride = CustomAddressMatcher.distanceMeters(
+                latitude, longitude, forcedDetectedLat, forcedDetectedLon
+            )
+            if (movedFromOverride > 50.0) {
+                _forceDetectedOnly.value = false
+            }
+        }
+
+        val saved = customAddressDao.getAll()
+        val matchedCustom = CustomAddressMatcher.findMatchingCustomAddress(
+            latitude = latitude,
+            longitude = longitude,
+            savedAddresses = saved,
+            preferredCustomId = _activeCustomAddressId.value,
+            forceDetectedOnly = _forceDetectedOnly.value
+        )
+        if (matchedCustom != null) {
+            _activeCustomAddressId.value = matchedCustom.id
+            return@withContext ResolvedAddress(
+                formattedAddress = matchedCustom.addressLine,
+                city = matchedCustom.city.ifBlank { null },
+                state = matchedCustom.state.ifBlank { null },
+                country = matchedCustom.country.ifBlank { "India" },
+                isFromCache = false,
+                customAddressId = matchedCustom.id
+            )
+        } else {
+            _activeCustomAddressId.value = null
+        }
+
+        resolveDetectedOnly(latitude, longitude, isOnline)
+    }
+
+    /**
+     * Always resolves the raw detected address (ignoring saved custom overrides)
+     * for display on the "Detected address" card inside Edit Address.
+     */
+    suspend fun resolveDetectedOnly(
         latitude: Double,
         longitude: Double,
         isOnline: Boolean

@@ -18,7 +18,9 @@ import com.gpsmapcamera.app.core.connectivity.NetworkObserver
 import com.gpsmapcamera.app.core.connectivity.NetworkStatus
 import com.gpsmapcamera.app.core.data.GalleryRepository
 import com.gpsmapcamera.app.core.data.MediaStorageManager
+import com.gpsmapcamera.app.core.data.local.CustomAddress
 import com.gpsmapcamera.app.core.geocoder.AddressRepository
+import com.gpsmapcamera.app.core.geocoder.ResolvedAddress
 import com.gpsmapcamera.app.core.location.GpsData
 import com.gpsmapcamera.app.core.location.LocationTracker
 import com.gpsmapcamera.app.core.overlay.BrandLogo
@@ -35,11 +37,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -82,6 +86,11 @@ data class CameraUiState(
     val isScreenFlashing: Boolean = false,
     val exposureCompensation: Int = 0,
     val isMockLocationDetected: Boolean = false,
+    val detectedAddressLine: String? = null,
+    val detectedCity: String? = null,
+    val detectedState: String? = null,
+    val detectedCountry: String? = null,
+    val activeCustomAddressId: Long? = null,
     val updateState: UpdateState = UpdateState.Idle,
     val errorMessage: String? = null
 ) {
@@ -135,6 +144,9 @@ class CameraViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(CameraUiState())
     val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
+
+    val savedCustomAddresses: StateFlow<List<CustomAddress>> = addressRepository.savedCustomAddresses
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     private var lastGeocodedLat = 0.0
     private var lastGeocodedLon = 0.0
@@ -268,6 +280,11 @@ class CameraViewModel @Inject constructor(
             geocodingJob?.cancel()
             geocodingJob = viewModelScope.launch {
                 val resolved = addressRepository.resolveAddress(lat, lon, isOnline)
+                val detected: ResolvedAddress = if (resolved.customAddressId == null) {
+                    resolved
+                } else {
+                    addressRepository.resolveDetectedOnly(lat, lon, isOnline)
+                }
                 _uiState.update {
                     it.copy(
                         gpsData = it.gpsData.copy(
@@ -275,7 +292,12 @@ class CameraViewModel @Inject constructor(
                             city = resolved.city,
                             state = resolved.state,
                             country = resolved.country
-                        )
+                        ),
+                        detectedAddressLine = detected.formattedAddress,
+                        detectedCity = detected.city,
+                        detectedState = detected.state,
+                        detectedCountry = detected.country,
+                        activeCustomAddressId = resolved.customAddressId
                     )
                 }
 
@@ -283,6 +305,54 @@ class CameraViewModel @Inject constructor(
                 val tile = mapTileManager.getMapTileThumbnail(lat, lon, isOnline, tileType = _uiState.value.mapTileType)
                 _uiState.update { it.copy(mapThumbnail = tile) }
                 captureTrackSample()
+            }
+        }
+    }
+
+    fun saveCustomAddress(address: CustomAddress) {
+        viewModelScope.launch {
+            addressRepository.saveCustomAddress(address, selectNow = true)
+            val gps = _uiState.value.gpsData
+            if (gps.latitude != 0.0 || gps.longitude != 0.0) {
+                checkAndTriggerGeocoding(gps.latitude, gps.longitude, force = true)
+            } else {
+                _uiState.update {
+                    it.copy(
+                        gpsData = it.gpsData.copy(
+                            addressLine = address.addressLine,
+                            city = address.city.ifBlank { null },
+                            state = address.state.ifBlank { null },
+                            country = address.country.ifBlank { "India" }
+                        ),
+                        activeCustomAddressId = address.id
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectCustomAddress(address: CustomAddress) {
+        addressRepository.selectCustomAddress(address.id)
+        val gps = _uiState.value.gpsData
+        if (gps.latitude != 0.0 || gps.longitude != 0.0) {
+            checkAndTriggerGeocoding(gps.latitude, gps.longitude, force = true)
+        }
+    }
+
+    fun selectDetectedAddress() {
+        val gps = _uiState.value.gpsData
+        addressRepository.selectDetectedAddress(gps.latitude, gps.longitude)
+        if (gps.latitude != 0.0 || gps.longitude != 0.0) {
+            checkAndTriggerGeocoding(gps.latitude, gps.longitude, force = true)
+        }
+    }
+
+    fun deleteCustomAddress(address: CustomAddress) {
+        viewModelScope.launch {
+            addressRepository.deleteCustomAddress(address)
+            val gps = _uiState.value.gpsData
+            if (gps.latitude != 0.0 || gps.longitude != 0.0) {
+                checkAndTriggerGeocoding(gps.latitude, gps.longitude, force = true)
             }
         }
     }
