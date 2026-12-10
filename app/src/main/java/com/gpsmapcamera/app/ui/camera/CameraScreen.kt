@@ -11,13 +11,17 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,14 +34,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.Image
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cameraswitch
+import androidx.compose.material.icons.rounded.FlashAuto
+import androidx.compose.material.icons.rounded.FlashOff
+import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.WbSunny
 import com.gpsmapcamera.app.core.settings.ScreenTapAction
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -53,6 +64,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -61,11 +73,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -104,10 +118,10 @@ fun CameraScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var previewView: PreviewView? by remember { mutableStateOf(null) }
-    var currentZoom by remember { mutableFloatStateOf(0f) }
     var previewSize by remember { mutableStateOf(IntSize.Zero) }
-    var bottomControlsTopY by remember { mutableFloatStateOf(Float.MAX_VALUE) }
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
+    var showBrightnessSlider by remember { mutableStateOf(false) }
+    var brightnessInteractionTick by remember { mutableIntStateOf(0) }
     val focusRingScale = remember { Animatable(1.2f) }
     val focusRingAlpha = remember { Animatable(1.0f) }
 
@@ -121,6 +135,13 @@ fun CameraScreen(
             delay(350)
             focusRingAlpha.animateTo(0.0f, animationSpec = tween(200))
             focusPoint = null
+        }
+    }
+
+    LaunchedEffect(showBrightnessSlider, brightnessInteractionTick) {
+        if (showBrightnessSlider) {
+            delay(3200L)
+            showBrightnessSlider = false
         }
     }
 
@@ -154,104 +175,25 @@ fun CameraScreen(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
-            .onGloballyPositioned { previewSize = it.size }
     ) {
-
-        // 1. CameraX PreviewView with Gestures: 3A Tap-to-Focus/Expose & Pinch-to-Zoom
-        AndroidView(
-            factory = { ctx ->
-                PreviewView(ctx).apply {
-                    this.scaleType = PreviewView.ScaleType.FILL_CENTER
-                    this.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                    previewView = this
-                    viewModel.initializeCamera(lifecycleOwner, this)
-                }
-            },
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(Unit) {
-                    detectTapGestures { tapOffset ->
-                        val w = if (previewSize.width > 0) previewSize.width.toFloat() else 1080f
-                        val h = if (previewSize.height > 0) previewSize.height.toFloat() else 1920f
-                        val density = context.resources.displayMetrics.density
-                        // Exclude top status bar (~110dp) and bottom controls/stamp area (~320dp+ dynamically measured)
-                        // so tapping zoom pills, photo/video switch, or shutter NEVER spawns a focus ring
-                        val topBoundary = 110f * density
-                        val maxAllowedY = minOf(h - (320f * density), bottomControlsTopY - (10f * density))
-                        if (tapOffset.y in topBoundary..maxAllowedY) {
-                            when (latestUiState.screenTapAction) {
-                                ScreenTapAction.FOCUS -> {
-                                    focusPoint = tapOffset
-                                    viewModel.onPreviewTapped(tapOffset.x, tapOffset.y, w, h)
-                                }
-                                ScreenTapAction.CAPTURE -> {
-                                    if (latestUiState.cameraMode == CameraMode.PHOTO) {
-                                        viewModel.capturePhoto(previewView?.bitmap)
-                                    }
-                                }
-                                ScreenTapAction.OFF -> Unit
-                            }
-                        }
-                    }
-                }
-                .pointerInput(Unit) {
-                    detectTransformGestures { _, _, zoom, _ ->
-                        val state = latestUiState
-                        val minR = state.minZoomRatio.coerceAtLeast(0.5f)
-                        val maxR = state.maxZoomRatio.coerceAtMost(10.0f)
-                        val newRatio = (state.currentZoomRatio * zoom).coerceIn(minR, maxR)
-                        viewModel.setZoomRatio(newRatio)
-                    }
-                }
-        )
-
-        // 2. Animated Tap-to-Focus & Auto-Exposure Indicator Ring (fades cleanly, centered)
-        focusPoint?.let { pt ->
-            val scale = focusRingScale.value
-            val alpha = focusRingAlpha.value
-            val baseSize = 52.dp
-            val currentSize = baseSize * scale
-            Box(
-                modifier = Modifier
-                    .offset {
-                        IntOffset(
-                            (pt.x - (currentSize.toPx() / 2)).roundToInt(),
-                            (pt.y - (currentSize.toPx() / 2)).roundToInt()
-                        )
-                    }
-                    .size(currentSize)
-                    .alpha(alpha)
-                    .border(1.5.dp, Color(0xFFFFD54F), CircleShape)
-            )
-        }
-
-        // 3. Front Camera Display Softbox / Screen Flash Overlay (for Night Selfies)
-        AnimatedVisibility(
-            visible = uiState.isScreenFlashing,
-            enter = fadeIn(animationSpec = tween(100)),
-            exit = fadeOut(animationSpec = tween(200))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFFFFF8E7))
-            )
-        }
-
-        // 4. Top Bar: Status Indicators & Clean Settings Gear Button
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
+            // 1. Top Bar: Status Pills + Flash Mode + Night Mode + Settings
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(end = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .padding(end = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(modifier = Modifier.weight(1f)) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState())
+                ) {
                     StatusIndicators(
                         networkStatus = uiState.networkStatus,
                         connectivityMode = uiState.connectivityMode,
@@ -261,11 +203,48 @@ fun CameraScreen(
                     )
                 }
 
+                // Flash Mode quick button
+                val (flashIcon, flashTint) = when (uiState.flashMode) {
+                    AppFlashMode.AUTO -> Icons.Rounded.FlashAuto to CameraColors.Amber
+                    AppFlashMode.ON -> Icons.Rounded.FlashOn to Color(0xFFFFEB3B)
+                    AppFlashMode.TORCH -> Icons.Rounded.FlashlightOn to CameraColors.Orange
+                    AppFlashMode.OFF -> Icons.Rounded.FlashOff to Color.White
+                }
+                ControlChip(
+                    icon = flashIcon,
+                    contentDescription = "Flash Mode",
+                    tint = flashTint,
+                    iconRotation = animatedDeviceRotation,
+                    size = 38,
+                    iconSize = 20,
+                    onClick = { viewModel.cycleFlashMode() }
+                )
+
+                Spacer(modifier = Modifier.width(6.dp))
+
+                // Night Mode quick button
+                ControlChip(
+                    icon = Icons.Rounded.NightsStay,
+                    contentDescription = "Night Mode",
+                    tint = if (uiState.isNightMode) CameraColors.Moon else Color(0xFFC7D2FE),
+                    active = uiState.isNightMode,
+                    activeBrush = Brush.linearGradient(listOf(CameraColors.Indigo, Color(0xFF7C3AED))),
+                    iconRotation = animatedDeviceRotation,
+                    size = 38,
+                    iconSize = 20,
+                    onClick = { viewModel.toggleNightMode() }
+                )
+
+                Spacer(modifier = Modifier.width(6.dp))
+
+                // Settings Gear button
                 ControlChip(
                     icon = Icons.Rounded.Settings,
                     contentDescription = "Settings",
                     tint = Color.White,
                     iconRotation = animatedDeviceRotation,
+                    size = 38,
+                    iconSize = 20,
                     onClick = onOpenSettings
                 )
             }
@@ -279,14 +258,14 @@ fun CameraScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 4.dp),
+                        .padding(vertical = 2.dp),
                     horizontalArrangement = Arrangement.Center
                 ) {
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(16.dp))
                             .background(Color(0xCCB71C1C))
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                            .padding(horizontal = 14.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
@@ -305,45 +284,153 @@ fun CameraScreen(
                     }
                 }
             }
-        }
 
-        // 5. Bottom Layer: Live Stamp (WYSIWYG) + Zoom + Mode Tabs + Shutter Controls
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.BottomCenter)
-                .onGloballyPositioned { coordinates ->
-                    bottomControlsTopY = coordinates.positionInRoot().y
-                }
-                .navigationBarsPadding()
-                .padding(vertical = 8.dp)
-        ) {
-            // Live stamp: the exact bitmap PhotoStampRenderer burns into the photo, drawn at the
-            // preview's full width, so preview and saved stamp match in layout, size and elements.
-            Box(
+            // 2. Exact WYSIWYG Viewfinder Box (3:4 in Photo Mode, 9:16 in Video Mode)
+            // Preview matches captured image size & framing 1:1 (no hidden left/right crops!)
+            BoxWithConstraints(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .onSizeChanged { viewModel.setPreviewStampWidth(it.width) }
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
             ) {
-                previewStamp?.let { stamp ->
-                    val image = remember(stamp) { stamp.asImageBitmap() }
-                    Image(
-                        bitmap = image,
-                        contentDescription = "Live GPS stamp preview",
-                        contentScale = ContentScale.FillWidth,
-                        modifier = Modifier.fillMaxWidth()
+                val targetRatio = if (uiState.cameraMode == CameraMode.PHOTO) 3f / 4f else 9f / 16f
+                val containerRatio = if (maxHeight > 0.dp) maxWidth / maxHeight else targetRatio
+                val (boxW, boxH) = if (containerRatio > targetRatio) {
+                    (maxHeight * targetRatio) to maxHeight
+                } else {
+                    maxWidth to (maxWidth / targetRatio)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(boxW, boxH)
+                        .clipToBounds()
+                        .onGloballyPositioned { previewSize = it.size }
+                ) {
+                    AndroidView(
+                        factory = { ctx ->
+                            PreviewView(ctx).apply {
+                                this.scaleType = PreviewView.ScaleType.FIT_CENTER
+                                this.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                                previewView = this
+                                viewModel.initializeCamera(lifecycleOwner, this)
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(Unit) {
+                                detectTapGestures { tapOffset ->
+                                    val w = if (previewSize.width > 0) previewSize.width.toFloat() else 1080f
+                                    val h = if (previewSize.height > 0) previewSize.height.toFloat() else 1440f
+                                    when (latestUiState.screenTapAction) {
+                                        ScreenTapAction.FOCUS -> {
+                                            focusPoint = tapOffset
+                                            showBrightnessSlider = true
+                                            brightnessInteractionTick++
+                                            viewModel.onPreviewTapped(tapOffset.x, tapOffset.y, w, h)
+                                        }
+                                        ScreenTapAction.CAPTURE -> {
+                                            if (latestUiState.cameraMode == CameraMode.PHOTO) {
+                                                viewModel.capturePhoto(previewView?.bitmap)
+                                            }
+                                        }
+                                        ScreenTapAction.OFF -> Unit
+                                    }
+                                }
+                            }
+                            .pointerInput(Unit) {
+                                detectTransformGestures { _, _, zoom, _ ->
+                                    val state = latestUiState
+                                    val minR = state.minZoomRatio.coerceAtLeast(0.5f)
+                                    val maxR = state.maxZoomRatio.coerceAtMost(10.0f)
+                                    val newRatio = (state.currentZoomRatio * zoom).coerceIn(minR, maxR)
+                                    viewModel.setZoomRatio(newRatio)
+                                }
+                            }
                     )
+
+                    // Tap-to-Focus Indicator Ring
+                    focusPoint?.let { pt ->
+                        val scale = focusRingScale.value
+                        val alpha = focusRingAlpha.value
+                        val baseSize = 52.dp
+                        val currentSize = baseSize * scale
+                        Box(
+                            modifier = Modifier
+                                .offset {
+                                    IntOffset(
+                                        (pt.x - (currentSize.toPx() / 2)).roundToInt(),
+                                        (pt.y - (currentSize.toPx() / 2)).roundToInt()
+                                    )
+                                }
+                                .size(currentSize)
+                                .alpha(alpha)
+                                .border(1.5.dp, Color(0xFFFFD54F), CircleShape)
+                        )
+                    }
+
+                    // Vertical Brightness / Exposure Scale Slider (shown on screen tap!)
+                    AnimatedVisibility(
+                        visible = showBrightnessSlider,
+                        enter = fadeIn(tween(150)),
+                        exit = fadeOut(tween(250)),
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 14.dp)
+                    ) {
+                        VerticalBrightnessSlider(
+                            evValue = uiState.exposureCompensation,
+                            onEvChange = { nextEv ->
+                                brightnessInteractionTick++
+                                viewModel.setExposureLevel(nextEv)
+                            }
+                        )
+                    }
+
+                    // Front Camera Display Softbox / Screen Flash Overlay
+                    AnimatedVisibility(
+                        visible = uiState.isScreenFlashing,
+                        enter = fadeIn(animationSpec = tween(100)),
+                        exit = fadeOut(animationSpec = tween(200))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0xFFFFF8E7))
+                        )
+                    }
+
+                    // Live WYSIWYG GPS Stamp docked at bottom of exact 3:4 / 9:16 camera frame
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.BottomCenter)
+                            .onSizeChanged { viewModel.setPreviewStampWidth(it.width) }
+                    ) {
+                        previewStamp?.let { stamp ->
+                            val image = remember(stamp) { stamp.asImageBitmap() }
+                            Image(
+                                bitmap = image,
+                                contentDescription = "Live GPS stamp preview",
+                                contentScale = ContentScale.FillWidth,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Column(modifier = Modifier.padding(horizontal = 14.dp)) {
-                // 0.25x - 10x Quick Zoom Pills & Custom Pinch-to-Zoom Dynamic Indicator
+            // 3. Bottom Layer: Zoom + Mode Tabs + Shutter Controls
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                // 0.5x - 10x Quick Zoom Pills & Custom Pinch-to-Zoom Dynamic Indicator
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 6.dp),
+                        .padding(bottom = 4.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -683,5 +770,107 @@ private fun AppUpdateAvailableDialog(
                 }
             }
         }
+    }
+}
+
+/**
+ * Vertical brightness/exposure scale slider shown on tapping the viewfinder, matching reference UX:
+ * vertical line with yellow lower active fill, moving Sun thumb, and [-4 .. +4] scale number below.
+ */
+@Composable
+private fun VerticalBrightnessSlider(
+    evValue: Int,
+    onEvChange: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val latestOnEvChange by rememberUpdatedState(onEvChange)
+    val trackHeightDp = 175.dp
+    // Map -4 (bottom, 0f) -> +4 (top, 1f)
+    val fraction = ((evValue.coerceIn(-4, 4) + 4) / 8f)
+
+    fun yToEv(yPx: Float, totalPx: Float): Int {
+        if (totalPx <= 0f) return 0
+        val clampedRatio = (1f - (yPx / totalPx)).coerceIn(0f, 1f)
+        return ((clampedRatio * 8f) - 4f).roundToInt().coerceIn(-4, 4)
+    }
+
+    Column(
+        modifier = modifier.padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .width(42.dp)
+                .height(trackHeightDp)
+                .pointerInput(Unit) {
+                    detectTapGestures { offset ->
+                        latestOnEvChange(yToEv(offset.y, size.height.toFloat()))
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures { change, _ ->
+                        change.consume()
+                        latestOnEvChange(yToEv(change.position.y, size.height.toFloat()))
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val centerX = size.width / 2f
+                val padY = 14.dp.toPx()
+                val topY = padY
+                val bottomY = size.height - padY
+                val thumbY = bottomY - (fraction * (bottomY - topY))
+                val strokeW = 2.5.dp.toPx()
+
+                // Upper neutral track
+                drawLine(
+                    color = Color.White,
+                    start = Offset(centerX, topY),
+                    end = Offset(centerX, thumbY),
+                    strokeWidth = strokeW,
+                    cap = StrokeCap.Round
+                )
+                // Lower active yellow track
+                drawLine(
+                    color = Color(0xFFFACC15),
+                    start = Offset(centerX, thumbY),
+                    end = Offset(centerX, bottomY),
+                    strokeWidth = strokeW,
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // Sun icon riding along the active point
+            val thumbOffsetDp = ((0.5f - fraction) * 147f)
+            Box(
+                modifier = Modifier
+                    .offset(y = thumbOffsetDp.dp)
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x99000000)),
+                contentAlignment = Alignment.Center
+            ) {
+                androidx.compose.material3.Icon(
+                    imageVector = Icons.Rounded.WbSunny,
+                    contentDescription = "Brightness $evValue",
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Text(
+            text = if (evValue > 0) "+$evValue" else "$evValue",
+            color = Color.White,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0x88000000))
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+        )
     }
 }

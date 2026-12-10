@@ -300,6 +300,13 @@ class CameraViewModel @Inject constructor(
             }
         }
 
+        // Observe live hardware zoom range (so 0.5x ultra-wide pill appears whenever back sensor supports it)
+        viewModelScope.launch {
+            cameraController.zoomRange.collect { (minZ, maxZ) ->
+                _uiState.update { it.copy(minZoomRatio = minZ, maxZoomRatio = maxZ) }
+            }
+        }
+
         // Collect In-App OTA Update state
         viewModelScope.launch {
             appUpdateManager.updateState.collect { update ->
@@ -377,11 +384,16 @@ class CameraViewModel @Inject constructor(
     }
 
     fun setNightModeEnabled(enabled: Boolean) {
+        cameraController.setNightMode(enabled)
+        _uiState.update { it.copy(isNightMode = enabled) }
         viewModelScope.launch { settingsRepository.setNightMode(enabled) }
     }
 
     fun setExposureLevel(ev: Int) {
-        viewModelScope.launch { settingsRepository.setExposureCompensation(ev) }
+        val clamped = ev.coerceIn(-4, 4)
+        cameraController.setExposureCompensation(clamped)
+        _uiState.update { it.copy(exposureCompensation = clamped) }
+        viewModelScope.launch { settingsRepository.setExposureCompensation(clamped) }
     }
 
     fun setShowQrEnabled(enabled: Boolean) {
@@ -565,9 +577,7 @@ class CameraViewModel @Inject constructor(
     }
 
     fun toggleNightMode() {
-        val next = !_uiState.value.isNightMode
-        cameraController.setNightMode(next)
-        _uiState.update { it.copy(isNightMode = next, errorMessage = null) }
+        setNightModeEnabled(!_uiState.value.isNightMode)
     }
 
     fun clearErrorMessage() {
@@ -576,8 +586,7 @@ class CameraViewModel @Inject constructor(
 
     fun adjustExposure(delta: Int) {
         val newIndex = (_uiState.value.exposureCompensation + delta).coerceIn(-4, 4)
-        cameraController.setExposureCompensation(newIndex)
-        _uiState.update { it.copy(exposureCompensation = newIndex) }
+        setExposureLevel(newIndex)
     }
 
     fun onPreviewTapped(x: Float, y: Float, width: Float, height: Float) {

@@ -177,7 +177,7 @@ fun SettingsScreen(
             SettingsSubPage.EXPOSURE -> {
                 SingleChoiceSettingsPage(
                     title = subPage.title,
-                    options = listOf(-2, -1, 0, 1, 2).map { ev ->
+                    options = (-4..4).map { ev ->
                         val label = if (ev > 0) "+$ev EV" else if (ev < 0) "$ev EV" else "0 (Default)"
                         ev to label
                     },

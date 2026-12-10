@@ -22,6 +22,7 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceOrientedMeteringPointFactory
+import androidx.camera.core.ZoomState
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
@@ -42,6 +43,9 @@ import android.view.OrientationEventListener
 import android.view.Surface
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.Observer
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import com.gpsmapcamera.app.core.settings.VideoQualityOption
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -90,10 +94,17 @@ class CameraController @Inject constructor(
         private set
     private var desiredZoomRatio: Float = 1.0f
     private var isTorchEnabled: Boolean = false
+    private var currentExposureStep: Int = 0
     private var ultraWideBackCameraId: String? = null
     private var usingUltraWideLens: Boolean = false
     private var boundLifecycleOwner: LifecycleOwner? = null
     private var boundPreviewView: PreviewView? = null
+    private val _zoomRange = MutableStateFlow(1.0f to 10.0f)
+    val zoomRange: StateFlow<Pair<Float, Float>> = _zoomRange.asStateFlow()
+    private var observedCamera: Camera? = null
+    private val zoomObserver = Observer<ZoomState> {
+        _zoomRange.value = minZoomRatio to maxZoomRatio
+    }
 
     private var orientationEventListener: OrientationEventListener? = null
     private val _orientationLock = MutableStateFlow(OrientationLockMode.PORTRAIT)
@@ -280,15 +291,28 @@ class CameraController @Inject constructor(
         }
         val baseSelector = selectorBuilder.build()
 
-        // 1. Configure standard Preview
-        preview = Preview.Builder().build().also {
-            it.setSurfaceProvider(previewView.surfaceProvider)
+        // 1. Configure Preview with the exact same aspect ratio as capture (4:3 for Photo, 16:9 for Video)
+        // so preview framing matches the final saved image pixel-for-pixel (no hidden left/right crops).
+        val previewAspectStrategy = if (!isVideoMode) {
+            AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+        } else {
+            AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
         }
+        val previewResolutionSelector = ResolutionSelector.Builder()
+            .setAspectRatioStrategy(previewAspectStrategy)
+            .build()
+        preview = Preview.Builder()
+            .setResolutionSelector(previewResolutionSelector)
+            .build()
+            .also {
+                it.setSurfaceProvider(previewView.surfaceProvider)
+            }
 
         // Bind strictly the active mode's use cases (2 streams instead of 3) so hardware
         // ImageCapture keeps full sensor resolution, ZSL, and multi-frame HDR/denoise without
         // CameraX StreamSharing downgrading photos to 720p video buffers.
         try {
+            observedCamera?.cameraInfo?.zoomState?.removeObserver(zoomObserver)
             provider.unbindAll()
             if (!isVideoMode) {
                 val photoResolutionSelector = ResolutionSelector.Builder()
@@ -334,7 +358,11 @@ class CameraController @Inject constructor(
                 )
             }
 
+            observedCamera = camera
+            camera?.cameraInfo?.zoomState?.observe(lifecycleOwner, zoomObserver)
+            _zoomRange.value = minZoomRatio to maxZoomRatio
             applyZoomDirectly(desiredZoomRatio)
+            setExposureCompensation(currentExposureStep)
             if (isTorchEnabled) {
                 camera?.cameraControl?.enableTorch(true)
             }
@@ -440,14 +468,24 @@ class CameraController @Inject constructor(
         camera?.cameraControl?.startFocusAndMetering(action)
     }
 
-    fun setExposureCompensation(index: Int) {
+    /**
+     * Maps the user-facing [-4..+4] brightness/exposure scale smoothly across the full hardware
+     * Camera2 [exposureCompensationRange] so both preview and captured photos brighten/darken clearly.
+     */
+    fun setExposureCompensation(uiStep: Int) {
+        val clampedStep = uiStep.coerceIn(-4, 4)
+        currentExposureStep = clampedStep
         try {
             val cam = camera ?: return
             val state = cam.cameraInfo.exposureState
             if (!state.isExposureCompensationSupported) return
             val range = state.exposureCompensationRange
-            val safeIndex = index.coerceIn(range.lower, range.upper)
-            cam.cameraControl.setExposureCompensationIndex(safeIndex)
+            val hwIndex = when {
+                clampedStep == 0 -> 0
+                clampedStep > 0 -> ((clampedStep / 4.0) * range.upper).roundToInt()
+                else -> ((abs(clampedStep) / 4.0) * abs(range.lower)).roundToInt() * -1
+            }.coerceIn(range.lower, range.upper)
+            cam.cameraControl.setExposureCompensationIndex(hwIndex)
         } catch (e: Exception) {
             e.printStackTrace()
         }
