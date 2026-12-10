@@ -5,11 +5,13 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
 import android.media.AudioManager
 import android.util.Range
 import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
@@ -40,6 +42,7 @@ import android.view.OrientationEventListener
 import android.view.Surface
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import com.gpsmapcamera.app.core.settings.VideoQualityOption
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -81,8 +84,16 @@ class CameraController @Inject constructor(
         private set
     var isVideoMode: Boolean = false
         private set
+    var videoQualityOption: VideoQualityOption = VideoQualityOption.FHD
+        private set
+    var photoJpegQuality: Int = 98
+        private set
     private var desiredZoomRatio: Float = 1.0f
     private var isTorchEnabled: Boolean = false
+    private var ultraWideBackCameraId: String? = null
+    private var usingUltraWideLens: Boolean = false
+    private var boundLifecycleOwner: LifecycleOwner? = null
+    private var boundPreviewView: PreviewView? = null
 
     private var orientationEventListener: OrientationEventListener? = null
     private val _orientationLock = MutableStateFlow(OrientationLockMode.PORTRAIT)
@@ -178,6 +189,7 @@ class CameraController @Inject constructor(
             try {
                 val provider = cameraProviderFuture.get()
                 cameraProvider = provider
+                detectUltraWideBackCamera(provider)
 
                 val extFuture = ExtensionsManager.getInstanceAsync(context, provider)
                 extFuture.addListener({
@@ -196,6 +208,32 @@ class CameraController @Inject constructor(
         }, ContextCompat.getMainExecutor(context))
     }
 
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun detectUltraWideBackCamera(provider: ProcessCameraProvider) {
+        ultraWideBackCameraId = try {
+            val backCameras = provider.availableCameraInfos.mapNotNull { info ->
+                val c2 = Camera2CameraInfo.from(info)
+                val facing = c2.getCameraCharacteristic(CameraCharacteristics.LENS_FACING)
+                val focals = c2.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                val minZoom = info.zoomState.value?.minZoomRatio ?: 1.0f
+                if (facing == CameraCharacteristics.LENS_FACING_BACK && focals != null && focals.isNotEmpty()) {
+                    Triple(c2.cameraId, focals.minOrNull() ?: 4.0f, minZoom)
+                } else null
+            }
+            val defaultLogicalHasWide = backCameras.any { it.third <= 0.7f }
+            if (defaultLogicalHasWide || backCameras.size < 2) {
+                null
+            } else {
+                val sorted = backCameras.sortedBy { it.second }
+                val widest = sorted.first()
+                val main = sorted.last()
+                if (widest.second < main.second * 0.8f) widest.first else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun setVideoMode(videoMode: Boolean, lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
         if (isVideoMode == videoMode &&
             ((videoMode && videoCapture != null) || (!videoMode && imageCapture != null))
@@ -206,12 +244,41 @@ class CameraController @Inject constructor(
         bindCameraUseCases(lifecycleOwner, previewView)
     }
 
+    fun setVideoQuality(option: VideoQualityOption) {
+        if (videoQualityOption == option) return
+        videoQualityOption = option
+        val owner = boundLifecycleOwner
+        val pv = boundPreviewView
+        if (isVideoMode && activeRecording == null && owner != null && pv != null) {
+            bindCameraUseCases(owner, pv)
+        }
+    }
+
+    fun setPhotoJpegQuality(jpegQuality: Int) {
+        photoJpegQuality = jpegQuality.coerceIn(70, 100)
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
     fun bindCameraUseCases(
         lifecycleOwner: LifecycleOwner,
         previewView: PreviewView
     ) {
         val provider = cameraProvider ?: return
-        val baseSelector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
+        boundLifecycleOwner = lifecycleOwner
+        boundPreviewView = previewView
+
+        val targetUltraWideId = if (lensFacing == CameraSelector.LENS_FACING_BACK && usingUltraWideLens) {
+            ultraWideBackCameraId
+        } else null
+
+        val selectorBuilder = CameraSelector.Builder().requireLensFacing(lensFacing)
+        if (targetUltraWideId != null) {
+            selectorBuilder.addCameraFilter { infos ->
+                val matched = infos.filter { Camera2CameraInfo.from(it).cameraId == targetUltraWideId }
+                matched.ifEmpty { infos }
+            }
+        }
+        val baseSelector = selectorBuilder.build()
 
         // 1. Configure standard Preview
         preview = Preview.Builder().build().also {
@@ -232,7 +299,7 @@ class CameraController @Inject constructor(
                 imageCapture = ImageCapture.Builder()
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                     .setResolutionSelector(photoResolutionSelector)
-                    .setJpegQuality(98)
+                    .setJpegQuality(photoJpegQuality)
                     .setFlashMode(flashMode)
                     .setTargetRotation(currentTargetRotation)
                     .build()
@@ -245,13 +312,14 @@ class CameraController @Inject constructor(
                     imageCapture
                 )
             } else {
+                val qualitySelector = when (videoQualityOption) {
+                    VideoQualityOption.UHD -> QualitySelector.from(Quality.UHD, FallbackStrategy.lowerQualityThan(Quality.UHD))
+                    VideoQualityOption.FHD -> QualitySelector.from(Quality.FHD, FallbackStrategy.higherQualityOrLowerThan(Quality.HD))
+                    VideoQualityOption.HD -> QualitySelector.from(Quality.HD, FallbackStrategy.higherQualityOrLowerThan(Quality.SD))
+                    VideoQualityOption.SD -> QualitySelector.from(Quality.SD, FallbackStrategy.higherQualityOrLowerThan(Quality.SD))
+                }
                 val recorder = Recorder.Builder()
-                    .setQualitySelector(
-                        QualitySelector.from(
-                            Quality.FHD,
-                            FallbackStrategy.higherQualityOrLowerThan(Quality.HD)
-                        )
-                    )
+                    .setQualitySelector(qualitySelector)
                     .build()
                 videoCapture = VideoCapture.Builder(recorder)
                     .setTargetRotation(currentTargetRotation)
@@ -266,7 +334,7 @@ class CameraController @Inject constructor(
                 )
             }
 
-            setZoomRatio(desiredZoomRatio)
+            applyZoomDirectly(desiredZoomRatio)
             if (isTorchEnabled) {
                 camera?.cameraControl?.enableTorch(true)
             }
@@ -282,6 +350,7 @@ class CameraController @Inject constructor(
             CameraSelector.LENS_FACING_BACK
         }
         desiredZoomRatio = 1.0f
+        usingUltraWideLens = false
         isTorchEnabled = false
         bindCameraUseCases(lifecycleOwner, previewView)
     }
@@ -305,26 +374,54 @@ class CameraController @Inject constructor(
     }
 
     val minZoomRatio: Float
-        get() = (camera?.cameraInfo?.zoomState?.value?.minZoomRatio ?: 0.5f).coerceAtLeast(0.25f)
+        get() {
+            if (lensFacing == CameraSelector.LENS_FACING_BACK && ultraWideBackCameraId != null) {
+                return 0.5f
+            }
+            return (camera?.cameraInfo?.zoomState?.value?.minZoomRatio ?: 1.0f).coerceAtLeast(0.5f)
+        }
 
     val maxZoomRatio: Float
         get() = (camera?.cameraInfo?.zoomState?.value?.maxZoomRatio ?: 10.0f).coerceAtMost(10.0f)
 
     fun setZoomRatio(ratio: Float) {
-        val zoomState = camera?.cameraInfo?.zoomState?.value
-        val minHw = zoomState?.minZoomRatio ?: 0.25f
-        val maxHw = zoomState?.maxZoomRatio ?: 10.0f
-        val safeMin = maxOf(0.25f, minHw)
-        val safeMax = minOf(10.0f, maxHw)
+        val safeMin = minZoomRatio
+        val safeMax = maxZoomRatio.coerceAtLeast(1.0f)
         val clamped = ratio.coerceIn(safeMin, safeMax)
         desiredZoomRatio = clamped
+
+        // Handle physical ultra-wide lens handoff on devices where default back camera doesn't go below 1.0x
+        if (lensFacing == CameraSelector.LENS_FACING_BACK && ultraWideBackCameraId != null && activeRecording == null) {
+            val shouldUseWide = clamped < 0.85f
+            if (shouldUseWide != usingUltraWideLens) {
+                usingUltraWideLens = shouldUseWide
+                val owner = boundLifecycleOwner
+                val pv = boundPreviewView
+                if (owner != null && pv != null) {
+                    bindCameraUseCases(owner, pv)
+                    return
+                }
+            }
+        }
+
+        applyZoomDirectly(clamped)
+    }
+
+    private fun applyZoomDirectly(ratio: Float) {
+        val zoomState = camera?.cameraInfo?.zoomState?.value ?: return
+        val hwRatio = if (usingUltraWideLens) {
+            // Map 0.5x..0.85x onto the ultra-wide sensor's native range (1.0x..1.7x)
+            (ratio / 0.5f).coerceIn(zoomState.minZoomRatio, zoomState.maxZoomRatio)
+        } else {
+            ratio.coerceIn(zoomState.minZoomRatio, minOf(10.0f, zoomState.maxZoomRatio))
+        }
         try {
-            camera?.cameraControl?.setZoomRatio(clamped)
+            camera?.cameraControl?.setZoomRatio(hwRatio)
         } catch (_: Exception) {}
     }
 
     fun getZoomRatio(): Float {
-        return camera?.cameraInfo?.zoomState?.value?.zoomRatio ?: 1f
+        return desiredZoomRatio.coerceIn(minZoomRatio, maxZoomRatio.coerceAtLeast(1.0f))
     }
 
     /**

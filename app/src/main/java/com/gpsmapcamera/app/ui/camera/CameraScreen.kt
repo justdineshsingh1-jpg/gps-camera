@@ -16,7 +16,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,28 +30,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.Image
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cameraswitch
-import androidx.compose.material.icons.rounded.EditLocationAlt
-import androidx.compose.material.icons.rounded.Exposure
-import androidx.compose.material.icons.rounded.FlashAuto
-import androidx.compose.material.icons.rounded.FlashOff
-import androidx.compose.material.icons.rounded.FlashOn
-import androidx.compose.material.icons.rounded.FlashlightOn
-import androidx.compose.material.icons.rounded.Map
-import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.QrCode2
-import androidx.compose.material.icons.rounded.Satellite
-import androidx.compose.material.icons.rounded.ScreenRotation
-import androidx.compose.material.icons.rounded.StayCurrentLandscape
-import androidx.compose.material.icons.rounded.StayCurrentPortrait
-import com.gpsmapcamera.app.core.camera.OrientationLockMode
+import androidx.compose.material.icons.rounded.Settings
+import com.gpsmapcamera.app.core.settings.ScreenTapAction
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
@@ -69,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,11 +92,12 @@ import kotlin.math.roundToInt
 fun CameraScreen(
     viewModel: CameraViewModel,
     onOpenGallery: () -> Unit,
-    onOpenEditAddress: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     onPromptLocationSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val latestUiState by rememberUpdatedState(uiState)
     val previewStamp by viewModel.previewStamp.collectAsState()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -149,7 +137,6 @@ fun CameraScreen(
     )
 
     val deviceRotationDegrees by viewModel.deviceRotationDegrees.collectAsState()
-    val orientationLock by viewModel.orientationLock.collectAsState()
     val animatedDeviceRotation by animateFloatAsState(
         targetValue = deviceRotationDegrees,
         animationSpec = tween(300),
@@ -192,16 +179,27 @@ fun CameraScreen(
                         val topBoundary = 110f * density
                         val maxAllowedY = minOf(h - (320f * density), bottomControlsTopY - (10f * density))
                         if (tapOffset.y in topBoundary..maxAllowedY) {
-                            focusPoint = tapOffset
-                            viewModel.onPreviewTapped(tapOffset.x, tapOffset.y, w, h)
+                            when (latestUiState.screenTapAction) {
+                                ScreenTapAction.FOCUS -> {
+                                    focusPoint = tapOffset
+                                    viewModel.onPreviewTapped(tapOffset.x, tapOffset.y, w, h)
+                                }
+                                ScreenTapAction.CAPTURE -> {
+                                    if (latestUiState.cameraMode == CameraMode.PHOTO) {
+                                        viewModel.capturePhoto(previewView?.bitmap)
+                                    }
+                                }
+                                ScreenTapAction.OFF -> Unit
+                            }
                         }
                     }
                 }
                 .pointerInput(Unit) {
                     detectTransformGestures { _, _, zoom, _ ->
-                        val minR = uiState.minZoomRatio.coerceAtLeast(0.25f)
-                        val maxR = uiState.maxZoomRatio.coerceAtMost(10.0f)
-                        val newRatio = (uiState.currentZoomRatio * zoom).coerceIn(minR, maxR)
+                        val state = latestUiState
+                        val minR = state.minZoomRatio.coerceAtLeast(0.5f)
+                        val maxR = state.maxZoomRatio.coerceAtMost(10.0f)
+                        val newRatio = (state.currentZoomRatio * zoom).coerceIn(minR, maxR)
                         viewModel.setZoomRatio(newRatio)
                     }
                 }
@@ -240,19 +238,37 @@ fun CameraScreen(
             )
         }
 
-        // 4. Top Bar: Status Indicators & Quick Controls
+        // 4. Top Bar: Status Indicators & Clean Settings Gear Button
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
         ) {
-            StatusIndicators(
-                networkStatus = uiState.networkStatus,
-                connectivityMode = uiState.connectivityMode,
-                gpsData = uiState.gpsData,
-                onToggleConnectivityMode = { viewModel.toggleConnectivityMode() },
-                onPromptLocationSettings = onPromptLocationSettings
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    StatusIndicators(
+                        networkStatus = uiState.networkStatus,
+                        connectivityMode = uiState.connectivityMode,
+                        gpsData = uiState.gpsData,
+                        onToggleConnectivityMode = { viewModel.toggleConnectivityMode() },
+                        onPromptLocationSettings = onPromptLocationSettings
+                    )
+                }
+
+                ControlChip(
+                    icon = Icons.Rounded.Settings,
+                    contentDescription = "Settings",
+                    tint = Color.White,
+                    iconRotation = animatedDeviceRotation,
+                    onClick = onOpenSettings
+                )
+            }
 
             // Video Recording Banner
             AnimatedVisibility(visible = uiState.isRecording) {
@@ -289,137 +305,9 @@ fun CameraScreen(
                     }
                 }
             }
-
-            // Quick Toolbar Row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Edit / Save Custom Address (Locked Coordinates)
-                ControlPill(
-                    icon = Icons.Rounded.EditLocationAlt,
-                    label = if (uiState.activeCustomAddressId != null) "CUSTOM" else "ADDR",
-                    tint = if (uiState.activeCustomAddressId != null) CameraColors.Amber else Color.White,
-                    active = uiState.activeCustomAddressId != null,
-                    activeColor = CameraColors.Amber,
-                    onClick = onOpenEditAddress
-                )
-
-                Spacer(modifier = Modifier.size(8.dp))
-
-                // Orientation Mode Cycle (PORTRAIT -> AUTO -> LANDSCAPE)
-                val (orientIcon, orientLabel) = when (orientationLock) {
-                    OrientationLockMode.PORTRAIT -> Icons.Rounded.StayCurrentPortrait to "PORT"
-                    OrientationLockMode.LANDSCAPE -> Icons.Rounded.StayCurrentLandscape to "LAND"
-                    else -> Icons.Rounded.ScreenRotation to "AUTO"
-                }
-                ControlPill(
-                    icon = orientIcon,
-                    label = orientLabel,
-                    tint = if (orientationLock == OrientationLockMode.PORTRAIT) CameraColors.Amber else Color.White,
-                    active = orientationLock != OrientationLockMode.AUTO,
-                    activeColor = if (orientationLock == OrientationLockMode.PORTRAIT) CameraColors.Amber else CameraColors.Sky,
-                    onClick = { viewModel.cycleOrientationLock() }
-                )
-
-                Spacer(modifier = Modifier.size(8.dp))
-
-                // Night Mode Toggle
-                ControlChip(
-                    icon = Icons.Rounded.NightsStay,
-                    contentDescription = "Night Mode",
-                    tint = if (uiState.isNightMode) CameraColors.Moon else Color(0xFFC7D2FE),
-                    active = uiState.isNightMode,
-                    activeBrush = Brush.linearGradient(listOf(CameraColors.Indigo, Color(0xFF7C3AED))),
-                    iconRotation = animatedDeviceRotation,
-                    onClick = {
-                        viewModel.toggleNightMode()
-                        Toast.makeText(
-                            context,
-                            if (!uiState.isNightMode) "Night Mode ON" else "Night Mode OFF",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                )
-
-                Spacer(modifier = Modifier.size(8.dp))
-
-                // Flash Mode cycle (Auto / On / Torch / Off)
-                val (flashIcon, flashTint) = when (uiState.flashMode) {
-                    AppFlashMode.AUTO -> Icons.Rounded.FlashAuto to CameraColors.Amber
-                    AppFlashMode.ON -> Icons.Rounded.FlashOn to Color(0xFFFFEB3B)
-                    AppFlashMode.TORCH -> Icons.Rounded.FlashlightOn to CameraColors.Orange
-                    AppFlashMode.OFF -> Icons.Rounded.FlashOff to Color.White
-                }
-                ControlChip(
-                    icon = flashIcon,
-                    contentDescription = "Flash: ${uiState.flashMode.name.lowercase()}",
-                    tint = flashTint,
-                    iconRotation = animatedDeviceRotation,
-                    onClick = { viewModel.cycleFlashMode() }
-                )
-
-                Spacer(modifier = Modifier.size(8.dp))
-
-                // Exposure Compensation (+1EV, +2EV, -1EV, 0)
-                ControlPill(
-                    icon = Icons.Rounded.Exposure,
-                    label = when {
-                        uiState.exposureCompensation > 0 -> "+${uiState.exposureCompensation}"
-                        uiState.exposureCompensation < 0 -> "${uiState.exposureCompensation}"
-                        else -> "EV"
-                    },
-                    tint = Color.White,
-                    active = uiState.exposureCompensation != 0,
-                    activeColor = Color(0xFF0EA5E9),
-                    onClick = {
-                        val next = when (uiState.exposureCompensation) {
-                            0 -> 1
-                            1 -> 2
-                            2 -> -1
-                            else -> 0
-                        }
-                        viewModel.adjustExposure(next - uiState.exposureCompensation)
-                    }
-                )
-
-                Spacer(modifier = Modifier.size(8.dp))
-
-                // QR Code toggle
-                ControlChip(
-                    icon = Icons.Rounded.QrCode2,
-                    contentDescription = if (uiState.showQr) "Hide QR" else "Show QR",
-                    tint = if (uiState.showQr) CameraColors.Emerald else Color(0xFF9CA3AF),
-                    iconRotation = animatedDeviceRotation,
-                    onClick = { viewModel.toggleQr() }
-                )
-
-                Spacer(modifier = Modifier.size(8.dp))
-
-                // Map Type (STREET / SATELLITE)
-                ControlPill(
-                    icon = when (uiState.mapTileType) {
-                        MapTileType.GOOGLE_STREET -> Icons.Rounded.Map
-                        MapTileType.GOOGLE_HYBRID -> Icons.Rounded.Satellite
-                    },
-                    label = when (uiState.mapTileType) {
-                        MapTileType.GOOGLE_STREET -> "STREET"
-                        MapTileType.GOOGLE_HYBRID -> "SATELLITE"
-                    },
-                    tint = when (uiState.mapTileType) {
-                        MapTileType.GOOGLE_STREET -> CameraColors.Sky
-                        MapTileType.GOOGLE_HYBRID -> CameraColors.Emerald
-                    },
-                    onClick = { viewModel.cycleMapTileType() }
-                )
-            }
         }
 
-        // 5. Bottom Layer: Live Stamp (WYSIWYG) + 1x/2x/3x Zoom + Mode Tabs + Shutter Controls
+        // 5. Bottom Layer: Live Stamp (WYSIWYG) + Zoom + Mode Tabs + Shutter Controls
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -432,11 +320,9 @@ fun CameraScreen(
         ) {
             // Live stamp: the exact bitmap PhotoStampRenderer burns into the photo, drawn at the
             // preview's full width, so preview and saved stamp match in layout, size and elements.
-            // Tapping the live stamp also opens Edit Address cleanly.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onOpenEditAddress() }
                     .onSizeChanged { viewModel.setPreviewStampWidth(it.width) }
             ) {
                 previewStamp?.let { stamp ->
@@ -465,7 +351,6 @@ fun CameraScreen(
                         0.5f to "0.5x",
                         1.0f to "1x",
                         2.0f to "2x",
-                        3.0f to "3x",
                         5.0f to "5x",
                         10.0f to "10x"
                     )

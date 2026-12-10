@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.room.Room
 import com.gpsmapcamera.app.core.data.local.AddressDao
 import com.gpsmapcamera.app.core.data.local.AppDatabase
-import com.gpsmapcamera.app.core.data.local.CustomAddressDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -30,11 +29,5 @@ object AppModule {
     @Singleton
     fun provideAddressDao(database: AppDatabase): AddressDao {
         return database.addressDao()
-    }
-
-    @Provides
-    @Singleton
-    fun provideCustomAddressDao(database: AppDatabase): CustomAddressDao {
-        return database.customAddressDao()
     }
 }

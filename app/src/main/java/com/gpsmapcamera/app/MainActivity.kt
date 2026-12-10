@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.os.Bundle
 import android.provider.Settings
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -14,6 +15,7 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +28,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -46,17 +50,18 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.LocationSettingsRequest
 import com.google.android.gms.location.Priority
 import com.gpsmapcamera.app.core.data.GalleryRepository
-import com.gpsmapcamera.app.ui.address.EditAddressScreen
+import com.gpsmapcamera.app.core.settings.AppThemeMode
 import com.gpsmapcamera.app.ui.camera.CameraScreen
 import com.gpsmapcamera.app.ui.camera.CameraViewModel
 import com.gpsmapcamera.app.ui.gallery.GalleryScreen
+import com.gpsmapcamera.app.ui.settings.SettingsScreen
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
 enum class AppDestination {
     CAMERA,
     GALLERY,
-    EDIT_ADDRESS
+    SETTINGS
 }
 
 @AndroidEntryPoint
@@ -105,7 +110,31 @@ class MainActivity : ComponentActivity() {
         checkAndRequestPermissions()
 
         setContent {
-            MaterialTheme {
+            val uiState by cameraViewModel.uiState.collectAsState()
+            val isDarkTheme = when (uiState.appTheme) {
+                AppThemeMode.SYSTEM_DEFAULT -> isSystemInDarkTheme()
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.DARK -> true
+            }
+            val colorScheme = if (isDarkTheme) {
+                darkColorScheme(
+                    background = Color(0xFF0F172A),
+                    surface = Color(0xFF1E293B),
+                    onBackground = Color.White,
+                    onSurface = Color.White,
+                    onSurfaceVariant = Color(0xFF94A3B8)
+                )
+            } else {
+                lightColorScheme(
+                    background = Color.White,
+                    surface = Color.White,
+                    onBackground = Color(0xFF111827),
+                    onSurface = Color(0xFF111827),
+                    onSurfaceVariant = Color(0xFF6B7280)
+                )
+            }
+
+            MaterialTheme(colorScheme = colorScheme) {
                 Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
                     if (hasPermissions) {
                         when (currentDestination) {
@@ -113,7 +142,7 @@ class MainActivity : ComponentActivity() {
                                 CameraScreen(
                                     viewModel = cameraViewModel,
                                     onOpenGallery = { currentDestination = AppDestination.GALLERY },
-                                    onOpenEditAddress = { currentDestination = AppDestination.EDIT_ADDRESS },
+                                    onOpenSettings = { currentDestination = AppDestination.SETTINGS },
                                     onPromptLocationSettings = { promptLocationAccuracySettings() }
                                 )
                             }
@@ -124,28 +153,33 @@ class MainActivity : ComponentActivity() {
                                     onBackToCamera = { currentDestination = AppDestination.CAMERA }
                                 )
                             }
-                            AppDestination.EDIT_ADDRESS -> {
+                            AppDestination.SETTINGS -> {
                                 BackHandler { currentDestination = AppDestination.CAMERA }
-                                val uiState by cameraViewModel.uiState.collectAsState()
-                                val savedAddresses by cameraViewModel.savedCustomAddresses.collectAsState()
-                                EditAddressScreen(
-                                    currentLatitude = uiState.gpsData.latitude,
-                                    currentLongitude = uiState.gpsData.longitude,
-                                    detectedAddressLine = uiState.detectedAddressLine ?: uiState.gpsData.addressLine,
-                                    detectedCity = uiState.detectedCity ?: uiState.gpsData.city,
-                                    detectedState = uiState.detectedState ?: uiState.gpsData.state,
-                                    detectedCountry = uiState.detectedCountry ?: uiState.gpsData.country,
-                                    mapThumbnail = uiState.mapThumbnail,
-                                    initialMapType = uiState.mapTileType,
-                                    savedAddresses = savedAddresses,
-                                    activeCustomAddressId = uiState.activeCustomAddressId,
-                                    onResolveAddressAtPoint = { lat, lon -> cameraViewModel.resolveAddressAtPoint(lat, lon) },
-                                    onLoadMapTile = { x, y, z, t -> cameraViewModel.loadMapTile(x, y, z, t) },
-                                    onSearchArea = { query -> cameraViewModel.searchArea(query) },
-                                    onSelectDetected = { cameraViewModel.selectDetectedAddress() },
-                                    onSelectCustom = { cameraViewModel.selectCustomAddress(it) },
-                                    onSaveCustom = { cameraViewModel.saveCustomAddress(it) },
-                                    onDeleteCustom = { cameraViewModel.deleteCustomAddress(it) },
+                                val versionName = remember {
+                                    try {
+                                        @Suppress("DEPRECATION")
+                                        packageManager.getPackageInfo(packageName, 0).versionName ?: "1.3.3"
+                                    } catch (_: Exception) {
+                                        "1.3.3"
+                                    }
+                                }
+                                SettingsScreen(
+                                    uiState = uiState,
+                                    appVersionName = versionName,
+                                    onSelectAppTheme = { cameraViewModel.setAppTheme(it) },
+                                    onSelectPhotoQuality = { cameraViewModel.setPhotoQuality(it) },
+                                    onSelectVideoQuality = { cameraViewModel.setVideoQuality(it) },
+                                    onSelectVolumeAction = { cameraViewModel.setVolumeButtonAction(it) },
+                                    onSelectScreenTapAction = { cameraViewModel.setScreenTapAction(it) },
+                                    onSelectStampOrientation = { cameraViewModel.setStampOrientation(it) },
+                                    onSelectFlashOption = { cameraViewModel.setFlashOption(it) },
+                                    onToggleNightMode = { cameraViewModel.setNightModeEnabled(it) },
+                                    onSelectExposure = { cameraViewModel.setExposureLevel(it) },
+                                    onToggleQr = { cameraViewModel.setShowQrEnabled(it) },
+                                    onToggleDms = { cameraViewModel.setUseDmsEnabled(it) },
+                                    onSelectMapTileType = { cameraViewModel.setMapTileType(it) },
+                                    onToggleForceOffline = { cameraViewModel.setForceOfflineEnabled(it) },
+                                    onCheckForUpdates = { cameraViewModel.checkForUpdatesManual() },
                                     onBack = { currentDestination = AppDestination.CAMERA }
                                 )
                             }
@@ -158,6 +192,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (hasPermissions && currentDestination == AppDestination.CAMERA) {
+            if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                if (cameraViewModel.handleVolumeKey(isVolumeUp = true)) return true
+            } else if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                if (cameraViewModel.handleVolumeKey(isVolumeUp = false)) return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onResume() {

@@ -18,10 +18,7 @@ import com.gpsmapcamera.app.core.connectivity.NetworkObserver
 import com.gpsmapcamera.app.core.connectivity.NetworkStatus
 import com.gpsmapcamera.app.core.data.GalleryRepository
 import com.gpsmapcamera.app.core.data.MediaStorageManager
-import com.gpsmapcamera.app.core.data.local.CustomAddress
 import com.gpsmapcamera.app.core.geocoder.AddressRepository
-import com.gpsmapcamera.app.core.geocoder.AreaSearchResult
-import com.gpsmapcamera.app.core.geocoder.ResolvedAddress
 import com.gpsmapcamera.app.core.location.GpsData
 import com.gpsmapcamera.app.core.location.LocationTracker
 import com.gpsmapcamera.app.core.overlay.BrandLogo
@@ -29,6 +26,13 @@ import com.gpsmapcamera.app.core.overlay.MapTileManager
 import com.gpsmapcamera.app.core.overlay.MapTileType
 import com.gpsmapcamera.app.core.overlay.PhotoStampRenderer
 import com.gpsmapcamera.app.core.overlay.StampPreview
+import com.gpsmapcamera.app.core.settings.AppSettingsRepository
+import com.gpsmapcamera.app.core.settings.AppThemeMode
+import com.gpsmapcamera.app.core.settings.FlashOption
+import com.gpsmapcamera.app.core.settings.PhotoQualityOption
+import com.gpsmapcamera.app.core.settings.ScreenTapAction
+import com.gpsmapcamera.app.core.settings.VideoQualityOption
+import com.gpsmapcamera.app.core.settings.VolumeButtonAction
 import com.gpsmapcamera.app.core.update.AppUpdateManager
 import com.gpsmapcamera.app.core.update.UpdateState
 import com.gpsmapcamera.app.core.video.StampSample
@@ -72,7 +76,7 @@ data class CameraUiState(
     val mapThumbnail: Bitmap? = null,
     val mapTileType: MapTileType = MapTileType.GOOGLE_STREET,
     val currentZoomRatio: Float = 1.0f,
-    val minZoomRatio: Float = 0.25f,
+    val minZoomRatio: Float = 0.5f,
     val maxZoomRatio: Float = 10.0f,
     val isCapturing: Boolean = false,
     val isRecording: Boolean = false,
@@ -87,11 +91,12 @@ data class CameraUiState(
     val isScreenFlashing: Boolean = false,
     val exposureCompensation: Int = 0,
     val isMockLocationDetected: Boolean = false,
-    val detectedAddressLine: String? = null,
-    val detectedCity: String? = null,
-    val detectedState: String? = null,
-    val detectedCountry: String? = null,
-    val activeCustomAddressId: Long? = null,
+    val appTheme: AppThemeMode = AppThemeMode.SYSTEM_DEFAULT,
+    val photoQuality: PhotoQualityOption = PhotoQualityOption.HIGH,
+    val videoQuality: VideoQualityOption = VideoQualityOption.FHD,
+    val volumeButtonAction: VolumeButtonAction = VolumeButtonAction.PHOTO_CAPTURE,
+    val screenTapAction: ScreenTapAction = ScreenTapAction.FOCUS,
+    val stampOrientation: OrientationLockMode = OrientationLockMode.PORTRAIT,
     val updateState: UpdateState = UpdateState.Idle,
     val errorMessage: String? = null
 ) {
@@ -113,7 +118,8 @@ class CameraViewModel @Inject constructor(
     private val mediaStorageManager: MediaStorageManager,
     private val videoStampTransformer: VideoStampTransformer,
     private val galleryRepository: GalleryRepository,
-    private val appUpdateManager: AppUpdateManager
+    private val appUpdateManager: AppUpdateManager,
+    private val settingsRepository: AppSettingsRepository
 ) : AndroidViewModel(application) {
 
     private val brandLogo: Bitmap? by lazy { BrandLogo.bitmap(application) }
@@ -145,9 +151,6 @@ class CameraViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(CameraUiState())
     val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
-
-    val savedCustomAddresses: StateFlow<List<CustomAddress>> = addressRepository.savedCustomAddresses
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     private var lastGeocodedLat = 0.0
     private var lastGeocodedLon = 0.0
@@ -253,6 +256,50 @@ class CameraViewModel @Inject constructor(
             }
         }
 
+        // Sync persisted user settings from DataStore
+        viewModelScope.launch {
+            settingsRepository.settingsFlow.collect { s ->
+                val mappedFlash = when (s.flashOption) {
+                    FlashOption.AUTO -> AppFlashMode.AUTO
+                    FlashOption.ON -> AppFlashMode.ON
+                    FlashOption.TORCH -> AppFlashMode.TORCH
+                    FlashOption.OFF -> AppFlashMode.OFF
+                }
+                applyFlashToController(mappedFlash)
+                cameraController.setNightMode(s.isNightMode)
+                cameraController.setExposureCompensation(s.exposureCompensation)
+                cameraController.setOrientationLock(s.stampOrientation)
+                cameraController.setVideoQuality(s.videoQuality)
+                cameraController.setPhotoJpegQuality(s.photoQuality.jpegQuality)
+
+                val prev = _uiState.value
+                _uiState.update {
+                    it.copy(
+                        appTheme = s.appTheme,
+                        photoQuality = s.photoQuality,
+                        videoQuality = s.videoQuality,
+                        volumeButtonAction = s.volumeButtonAction,
+                        screenTapAction = s.screenTapAction,
+                        stampOrientation = s.stampOrientation,
+                        flashMode = mappedFlash,
+                        isNightMode = s.isNightMode,
+                        exposureCompensation = s.exposureCompensation,
+                        showQr = s.showQr,
+                        useDms = s.useDms,
+                        mapTileType = s.mapTileType,
+                        connectivityMode = s.connectivityMode
+                    )
+                }
+
+                if (prev.connectivityMode != s.connectivityMode || prev.mapTileType != s.mapTileType) {
+                    val gps = _uiState.value.gpsData
+                    if (gps.latitude != 0.0 || gps.longitude != 0.0) {
+                        checkAndTriggerGeocoding(gps.latitude, gps.longitude, force = true)
+                    }
+                }
+            }
+        }
+
         // Collect In-App OTA Update state
         viewModelScope.launch {
             appUpdateManager.updateState.collect { update ->
@@ -281,11 +328,6 @@ class CameraViewModel @Inject constructor(
             geocodingJob?.cancel()
             geocodingJob = viewModelScope.launch {
                 val resolved = addressRepository.resolveAddress(lat, lon, isOnline)
-                val detected: ResolvedAddress = if (resolved.customAddressId == null) {
-                    resolved
-                } else {
-                    addressRepository.resolveDetectedOnly(lat, lon, isOnline)
-                }
                 _uiState.update {
                     it.copy(
                         gpsData = it.gpsData.copy(
@@ -293,12 +335,7 @@ class CameraViewModel @Inject constructor(
                             city = resolved.city,
                             state = resolved.state,
                             country = resolved.country
-                        ),
-                        detectedAddressLine = detected.formattedAddress,
-                        detectedCity = detected.city,
-                        detectedState = detected.state,
-                        detectedCountry = detected.country,
-                        activeCustomAddressId = resolved.customAddressId
+                        )
                     )
                 }
 
@@ -310,64 +347,81 @@ class CameraViewModel @Inject constructor(
         }
     }
 
-    fun saveCustomAddress(address: CustomAddress) {
-        viewModelScope.launch {
-            addressRepository.saveCustomAddress(address, selectNow = true)
-            val gps = _uiState.value.gpsData
-            if (gps.latitude != 0.0 || gps.longitude != 0.0) {
-                checkAndTriggerGeocoding(gps.latitude, gps.longitude, force = true)
-            } else {
-                _uiState.update {
-                    it.copy(
-                        gpsData = it.gpsData.copy(
-                            addressLine = address.addressLine,
-                            city = address.city.ifBlank { null },
-                            state = address.state.ifBlank { null },
-                            country = address.country.ifBlank { "India" }
-                        ),
-                        activeCustomAddressId = address.id
-                    )
+    // ---- Settings controls (persisted in DataStore) -----------------------------------------
+    fun setAppTheme(theme: AppThemeMode) {
+        viewModelScope.launch { settingsRepository.setAppTheme(theme) }
+    }
+
+    fun setPhotoQuality(quality: PhotoQualityOption) {
+        viewModelScope.launch { settingsRepository.setPhotoQuality(quality) }
+    }
+
+    fun setVideoQuality(quality: VideoQualityOption) {
+        viewModelScope.launch { settingsRepository.setVideoQuality(quality) }
+    }
+
+    fun setVolumeButtonAction(action: VolumeButtonAction) {
+        viewModelScope.launch { settingsRepository.setVolumeButtonAction(action) }
+    }
+
+    fun setScreenTapAction(action: ScreenTapAction) {
+        viewModelScope.launch { settingsRepository.setScreenTapAction(action) }
+    }
+
+    fun setStampOrientation(mode: OrientationLockMode) {
+        viewModelScope.launch { settingsRepository.setStampOrientation(mode) }
+    }
+
+    fun setFlashOption(flash: FlashOption) {
+        viewModelScope.launch { settingsRepository.setFlashOption(flash) }
+    }
+
+    fun setNightModeEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setNightMode(enabled) }
+    }
+
+    fun setExposureLevel(ev: Int) {
+        viewModelScope.launch { settingsRepository.setExposureCompensation(ev) }
+    }
+
+    fun setShowQrEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setShowQr(enabled) }
+    }
+
+    fun setUseDmsEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setUseDms(enabled) }
+    }
+
+    fun setMapTileType(type: MapTileType) {
+        viewModelScope.launch { settingsRepository.setMapTileType(type) }
+    }
+
+    fun setForceOfflineEnabled(forced: Boolean) {
+        val nextMode = if (forced) ConnectivityMode.FORCE_OFFLINE else ConnectivityMode.AUTO
+        geocodingJob?.cancel()
+        lastGeocodedLat = 0.0
+        lastGeocodedLon = 0.0
+        viewModelScope.launch { settingsRepository.setConnectivityMode(nextMode) }
+    }
+
+    fun handleVolumeKey(isVolumeUp: Boolean): Boolean {
+        val state = _uiState.value
+        return when (state.volumeButtonAction) {
+            VolumeButtonAction.OFF -> false
+            VolumeButtonAction.ZOOM -> {
+                val step = if (isVolumeUp) 0.5f else -0.5f
+                setZoomRatio(state.currentZoomRatio + step)
+                true
+            }
+            VolumeButtonAction.PHOTO_CAPTURE -> {
+                if (state.cameraMode == CameraMode.PHOTO) {
+                    capturePhoto()
+                } else {
+                    if (state.isRecording) stopVideoRecording() else startVideoRecording()
                 }
+                true
             }
         }
-    }
-
-    fun selectCustomAddress(address: CustomAddress) {
-        addressRepository.selectCustomAddress(address.id)
-        val gps = _uiState.value.gpsData
-        if (gps.latitude != 0.0 || gps.longitude != 0.0) {
-            checkAndTriggerGeocoding(gps.latitude, gps.longitude, force = true)
-        }
-    }
-
-    fun selectDetectedAddress() {
-        val gps = _uiState.value.gpsData
-        addressRepository.selectDetectedAddress(gps.latitude, gps.longitude)
-        if (gps.latitude != 0.0 || gps.longitude != 0.0) {
-            checkAndTriggerGeocoding(gps.latitude, gps.longitude, force = true)
-        }
-    }
-
-    fun deleteCustomAddress(address: CustomAddress) {
-        viewModelScope.launch {
-            addressRepository.deleteCustomAddress(address)
-            val gps = _uiState.value.gpsData
-            if (gps.latitude != 0.0 || gps.longitude != 0.0) {
-                checkAndTriggerGeocoding(gps.latitude, gps.longitude, force = true)
-            }
-        }
-    }
-
-    suspend fun resolveAddressAtPoint(latitude: Double, longitude: Double): ResolvedAddress {
-        return addressRepository.resolveDetectedOnly(latitude, longitude, _uiState.value.isEffectiveOnline)
-    }
-
-    suspend fun loadMapTile(x: Int, y: Int, zoom: Int, tileType: MapTileType): Bitmap? {
-        return mapTileManager.getTileByXYZ(x, y, zoom, _uiState.value.isEffectiveOnline, tileType)
-    }
-
-    suspend fun searchArea(query: String): List<AreaSearchResult> {
-        return addressRepository.searchArea(query, _uiState.value.isEffectiveOnline)
     }
 
     /** Loads the newest photo/video saved by the app, for the round gallery thumbnail. */
@@ -465,23 +519,9 @@ class CameraViewModel @Inject constructor(
     }
 
     fun toggleConnectivityMode() {
-        val nextMode = if (_uiState.value.connectivityMode == ConnectivityMode.AUTO) {
-            ConnectivityMode.FORCE_OFFLINE
-        } else {
-            ConnectivityMode.AUTO
-        }
-        _uiState.update { it.copy(connectivityMode = nextMode) }
-
-        // Immediately cancel any in-flight online geocoder request so it cannot overwrite the offline address
-        geocodingJob?.cancel()
-        lastGeocodedLat = 0.0
-        lastGeocodedLon = 0.0
-        val gps = _uiState.value.gpsData
-        if (gps.latitude != 0.0 || gps.longitude != 0.0) {
-            checkAndTriggerGeocoding(gps.latitude, gps.longitude, force = true)
-        }
-
-        val modeNotice = if (nextMode == ConnectivityMode.FORCE_OFFLINE) {
+        val forced = _uiState.value.connectivityMode == ConnectivityMode.AUTO
+        setForceOfflineEnabled(forced)
+        val modeNotice = if (forced) {
             "Forced Offline Mode: On-Device Regional Database"
         } else {
             "Auto / Online Mode: Live Geocoder"
@@ -489,33 +529,8 @@ class CameraViewModel @Inject constructor(
         _uiState.update { it.copy(errorMessage = modeNotice) }
     }
 
-    fun cycleOrientationLock() {
-        val next = cameraController.cycleOrientationLock()
-        val notice = when (next) {
-            OrientationLockMode.PORTRAIT -> "Orientation: Portrait (Locked)"
-            OrientationLockMode.LANDSCAPE -> "Orientation: Landscape (Locked)"
-            else -> "Orientation: Auto Rotate"
-        }
-        _uiState.update { it.copy(errorMessage = notice) }
-    }
-
-    fun toggleQr() {
-        _uiState.update { it.copy(showQr = !it.showQr) }
-    }
-
-    fun toggleDms() {
-        _uiState.update { it.copy(useDms = !it.useDms) }
-    }
-
-    fun cycleFlashMode() {
-        val nextMode = when (_uiState.value.flashMode) {
-            AppFlashMode.AUTO -> AppFlashMode.ON
-            AppFlashMode.ON -> AppFlashMode.TORCH
-            AppFlashMode.TORCH -> AppFlashMode.OFF
-            AppFlashMode.OFF -> AppFlashMode.AUTO
-        }
-
-        when (nextMode) {
+    private fun applyFlashToController(mode: AppFlashMode) {
+        when (mode) {
             AppFlashMode.AUTO -> {
                 cameraController.setFlashMode(ImageCapture.FLASH_MODE_AUTO)
                 cameraController.toggleTorch(false)
@@ -533,8 +548,16 @@ class CameraViewModel @Inject constructor(
                 cameraController.toggleTorch(false)
             }
         }
+    }
 
-        _uiState.update { it.copy(flashMode = nextMode) }
+    fun cycleFlashMode() {
+        val nextOption = when (_uiState.value.flashMode) {
+            AppFlashMode.AUTO -> FlashOption.ON
+            AppFlashMode.ON -> FlashOption.TORCH
+            AppFlashMode.TORCH -> FlashOption.OFF
+            AppFlashMode.OFF -> FlashOption.AUTO
+        }
+        setFlashOption(nextOption)
     }
 
     fun toggleTorch() {
@@ -591,6 +614,19 @@ class CameraViewModel @Inject constructor(
                     }
                 }
 
+                // Scale photo to configured Photo Quality (High = native full res, Medium = 2560px, Low = 1600px)
+                val maxEdge = currentState.photoQuality.maxDimensionPx
+                if (maxEdge > 0 && maxOf(rawBitmap.width, rawBitmap.height) > maxEdge) {
+                    val scale = maxEdge.toFloat() / maxOf(rawBitmap.width, rawBitmap.height).toFloat()
+                    val targetW = (rawBitmap.width * scale).toInt().coerceAtLeast(1)
+                    val targetH = (rawBitmap.height * scale).toInt().coerceAtLeast(1)
+                    val scaled = Bitmap.createScaledBitmap(rawBitmap, targetW, targetH, true)
+                    if (scaled !== rawBitmap) {
+                        rawBitmap.recycle()
+                        rawBitmap = scaled
+                    }
+                }
+
                 // Immediately resolve address right before stamping to ensure freshest location stamp
                 val freshGpsData = if (currentState.gpsData.latitude != 0.0) {
                     val resolved = addressRepository.resolveAddress(
@@ -621,7 +657,11 @@ class CameraViewModel @Inject constructor(
                     allowInPlace = true
                 )
 
-                val saveResult = mediaStorageManager.saveStampedPhoto(stampedBitmap, freshGpsData)
+                val saveResult = mediaStorageManager.saveStampedPhoto(
+                    stampedBitmap,
+                    freshGpsData,
+                    quality = currentState.photoQuality.jpegQuality
+                )
 
                 if (saveResult.isSuccess) {
                     _uiState.update {
