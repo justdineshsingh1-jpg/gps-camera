@@ -370,7 +370,7 @@ fun CameraScreen(
                     }
 
                     // Vertical Brightness / Exposure Scale Slider (shown on screen tap!)
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = showBrightnessSlider,
                         enter = fadeIn(tween(150)),
                         exit = fadeOut(tween(250)),
@@ -388,7 +388,7 @@ fun CameraScreen(
                     }
 
                     // Front Camera Display Softbox / Screen Flash Overlay
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = uiState.isScreenFlashing,
                         enter = fadeIn(animationSpec = tween(100)),
                         exit = fadeOut(animationSpec = tween(200))
