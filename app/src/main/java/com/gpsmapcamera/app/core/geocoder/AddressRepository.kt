@@ -33,6 +33,13 @@ data class ResolvedAddress(
     val customAddressId: Long? = null
 )
 
+data class AreaSearchResult(
+    val title: String,
+    val subtitle: String,
+    val latitude: Double,
+    val longitude: Double
+)
+
 @Singleton
 class AddressRepository @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -225,6 +232,64 @@ class AddressRepository @Inject constructor(
         } catch (e: Exception) {
             null
         }
+    }
+
+    /**
+     * Searches areas online via Android Geocoder (when online) and merges offline Northeast/Manipur nodes.
+     */
+    suspend fun searchArea(query: String, isOnline: Boolean): List<AreaSearchResult> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) return@withContext emptyList()
+
+        val results = mutableListOf<AreaSearchResult>()
+
+        if (isOnline && Geocoder.isPresent()) {
+            val online = withTimeoutOrNull(2500L) {
+                try {
+                    val addrs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        suspendCancellableCoroutine<List<Address>> { cont ->
+                            geocoder.getFromLocationName(trimmed, 5, object : Geocoder.GeocodeListener {
+                                override fun onGeocode(addresses: MutableList<Address>) {
+                                    cont.resume(addresses)
+                                }
+                                override fun onError(errorMessage: String?) {
+                                    cont.resume(emptyList())
+                                }
+                            })
+                        }
+                    } else {
+                        @Suppress("DEPRECATION")
+                        geocoder.getFromLocationName(trimmed, 5) ?: emptyList()
+                    }
+                    addrs.mapNotNull { addr ->
+                        if (!addr.hasLatitude() || !addr.hasLongitude()) return@mapNotNull null
+                        val title = addr.featureName ?: addr.thoroughfare ?: addr.locality ?: trimmed
+                        val subtitle = listOfNotNull(addr.subLocality, addr.locality, addr.adminArea, addr.postalCode)
+                            .distinct()
+                            .joinToString(", ")
+                        AreaSearchResult(title, subtitle, addr.latitude, addr.longitude)
+                    }
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            } ?: emptyList()
+            results.addAll(online)
+        }
+
+        val offlineMatches = NortheastOfflineDatabase.searchPlaces(trimmed, limit = 8).map { p ->
+            AreaSearchResult(
+                title = p.name,
+                subtitle = "${p.district}, ${p.state} ${p.pincode}",
+                latitude = p.latitude,
+                longitude = p.longitude
+            )
+        }
+        for (item in offlineMatches) {
+            if (results.none { CustomAddressMatcher.distanceMeters(it.latitude, it.longitude, item.latitude, item.longitude) < 500.0 }) {
+                results.add(item)
+            }
+        }
+        results
     }
 
     private fun formatAddress(addr: Address): ResolvedAddress {

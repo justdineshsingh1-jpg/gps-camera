@@ -20,6 +20,7 @@ import com.gpsmapcamera.app.core.data.GalleryRepository
 import com.gpsmapcamera.app.core.data.MediaStorageManager
 import com.gpsmapcamera.app.core.data.local.CustomAddress
 import com.gpsmapcamera.app.core.geocoder.AddressRepository
+import com.gpsmapcamera.app.core.geocoder.AreaSearchResult
 import com.gpsmapcamera.app.core.geocoder.ResolvedAddress
 import com.gpsmapcamera.app.core.location.GpsData
 import com.gpsmapcamera.app.core.location.LocationTracker
@@ -355,6 +356,18 @@ class CameraViewModel @Inject constructor(
                 checkAndTriggerGeocoding(gps.latitude, gps.longitude, force = true)
             }
         }
+    }
+
+    suspend fun resolveAddressAtPoint(latitude: Double, longitude: Double): ResolvedAddress {
+        return addressRepository.resolveDetectedOnly(latitude, longitude, _uiState.value.isEffectiveOnline)
+    }
+
+    suspend fun loadMapTile(x: Int, y: Int, zoom: Int, tileType: MapTileType): Bitmap? {
+        return mapTileManager.getTileByXYZ(x, y, zoom, _uiState.value.isEffectiveOnline, tileType)
+    }
+
+    suspend fun searchArea(query: String): List<AreaSearchResult> {
+        return addressRepository.searchArea(query, _uiState.value.isEffectiveOnline)
     }
 
     /** Loads the newest photo/video saved by the app, for the round gallery thumbnail. */

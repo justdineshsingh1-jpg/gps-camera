@@ -56,14 +56,13 @@ class MapTileManager @Inject constructor(
     }
 
 
-    // Memory cache for tiles (max 40 bitmaps)
-    private val memoryCache = object : LruCache<String, Bitmap>(40) {
+    // Memory cache for tiles (max 96 bitmaps for smooth interactive panning)
+    private val memoryCache = object : LruCache<String, Bitmap>(96) {
         override fun sizeOf(key: String, value: Bitmap): Int = 1
     }
 
     /**
-     * Fetches or retrieves from memory cache a mini map tile thumbnail using Google Maps tiles.
-     * Guaranteed never to exceed 2000ms.
+     * Fetches or retrieves from memory/disk cache a mini map tile thumbnail using Google Maps tiles.
      */
     suspend fun getMapTileThumbnail(
         latitude: Double,
@@ -71,11 +70,26 @@ class MapTileManager @Inject constructor(
         isOnline: Boolean,
         zoom: Int = 16,
         tileType: MapTileType = MapTileType.GOOGLE_STREET
-    ): Bitmap? = withContext(Dispatchers.IO) {
-        if (latitude == 0.0 && longitude == 0.0) return@withContext null
-
+    ): Bitmap? {
+        if (latitude == 0.0 && longitude == 0.0) return null
         val tileCoord = latLonToTileCoords(latitude, longitude, zoom)
-        val cacheKey = "${tileType.name}_${tileCoord.zoom}_${tileCoord.x}_${tileCoord.y}"
+        return getTileByXYZ(tileCoord.x, tileCoord.y, tileCoord.zoom, isOnline, tileType)
+    }
+
+    /**
+     * Fetches a single 256x256 Web Mercator tile by XYZ index (RAM cache -> disk cache -> HTTPS).
+     */
+    suspend fun getTileByXYZ(
+        x: Int,
+        y: Int,
+        zoom: Int,
+        isOnline: Boolean,
+        tileType: MapTileType = MapTileType.GOOGLE_STREET
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        val maxTiles = 1 shl zoom.coerceIn(1, 20)
+        if (y < 0 || y >= maxTiles) return@withContext null
+        val wrappedX = ((x % maxTiles) + maxTiles) % maxTiles
+        val cacheKey = "${tileType.name}_${zoom}_${wrappedX}_${y}"
 
         // Check memory cache first, then the offline disk cache
         memoryCache.get(cacheKey)?.let { return@withContext it }
@@ -85,22 +99,21 @@ class MapTileManager @Inject constructor(
         }
         if (!isOnline) return@withContext null
 
-        // Fetch online with 4.5-second timeout for high-res satellite/street tiles
         return@withContext withTimeoutOrNull(4500L) {
             val candidateUrls = when (tileType) {
                 MapTileType.GOOGLE_STREET -> listOf(
-                    "https://mt1.google.com/vt/lyrs=m&x=${tileCoord.x}&y=${tileCoord.y}&z=${tileCoord.zoom}",
-                    "https://mt0.google.com/vt/lyrs=m&x=${tileCoord.x}&y=${tileCoord.y}&z=${tileCoord.zoom}",
-                    "https://mt2.google.com/vt/lyrs=m&x=${tileCoord.x}&y=${tileCoord.y}&z=${tileCoord.zoom}",
-                    "https://mt3.google.com/vt/lyrs=m&x=${tileCoord.x}&y=${tileCoord.y}&z=${tileCoord.zoom}"
+                    "https://mt1.google.com/vt/lyrs=m&x=${wrappedX}&y=${y}&z=${zoom}",
+                    "https://mt0.google.com/vt/lyrs=m&x=${wrappedX}&y=${y}&z=${zoom}",
+                    "https://mt2.google.com/vt/lyrs=m&x=${wrappedX}&y=${y}&z=${zoom}",
+                    "https://mt3.google.com/vt/lyrs=m&x=${wrappedX}&y=${y}&z=${zoom}"
                 )
                 MapTileType.GOOGLE_HYBRID -> listOf(
-                    "https://mt1.google.com/vt/lyrs=y&x=${tileCoord.x}&y=${tileCoord.y}&z=${tileCoord.zoom}",
-                    "https://mt0.google.com/vt/lyrs=y&x=${tileCoord.x}&y=${tileCoord.y}&z=${tileCoord.zoom}",
-                    "https://mt2.google.com/vt/lyrs=y&x=${tileCoord.x}&y=${tileCoord.y}&z=${tileCoord.zoom}",
-                    "https://mt3.google.com/vt/lyrs=y&x=${tileCoord.x}&y=${tileCoord.y}&z=${tileCoord.zoom}",
-                    "https://mt1.google.com/vt/lyrs=s&x=${tileCoord.x}&y=${tileCoord.y}&z=${tileCoord.zoom}",
-                    "https://mt0.google.com/vt/lyrs=s&x=${tileCoord.x}&y=${tileCoord.y}&z=${tileCoord.zoom}"
+                    "https://mt1.google.com/vt/lyrs=y&x=${wrappedX}&y=${y}&z=${zoom}",
+                    "https://mt0.google.com/vt/lyrs=y&x=${wrappedX}&y=${y}&z=${zoom}",
+                    "https://mt2.google.com/vt/lyrs=y&x=${wrappedX}&y=${y}&z=${zoom}",
+                    "https://mt3.google.com/vt/lyrs=y&x=${wrappedX}&y=${y}&z=${zoom}",
+                    "https://mt1.google.com/vt/lyrs=s&x=${wrappedX}&y=${y}&z=${zoom}",
+                    "https://mt0.google.com/vt/lyrs=s&x=${wrappedX}&y=${y}&z=${zoom}"
                 )
             }
 

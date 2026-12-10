@@ -731,6 +731,24 @@ object NortheastOfflineDatabase {
     )
 
     /**
+     * Searches embedded regional locations by name, city, district, state, or PIN code for offline map jump.
+     */
+    fun searchPlaces(query: String, limit: Int = 8): List<NortheastPlace> {
+        val q = query.trim().lowercase(Locale.US)
+        if (q.length < 2) return emptyList()
+        return places.asSequence()
+            .filter { p ->
+                p.name.lowercase(Locale.US).contains(q) ||
+                    p.city.lowercase(Locale.US).contains(q) ||
+                    p.district.lowercase(Locale.US).contains(q) ||
+                    p.state.lowercase(Locale.US).contains(q) ||
+                    p.pincode.contains(q)
+            }
+            .take(limit)
+            .toList()
+    }
+
+    /**
      * Resolves GPS coordinates strictly offline using embedded regional geospatial nodes.
      * Guaranteed to work with ZERO internet connectivity across Assam, Arunachal Pradesh,
      * Meghalaya, Manipur, Mizoram, Tripura, Nagaland, Sikkim, and Delhi.

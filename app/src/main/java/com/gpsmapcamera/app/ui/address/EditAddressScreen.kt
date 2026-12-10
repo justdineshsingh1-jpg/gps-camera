@@ -10,6 +10,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,19 +30,25 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -52,10 +59,15 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,16 +76,29 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gpsmapcamera.app.core.data.local.CustomAddress
+import com.gpsmapcamera.app.core.geocoder.AreaSearchResult
 import com.gpsmapcamera.app.core.geocoder.CustomAddressMatcher
+import com.gpsmapcamera.app.core.geocoder.ResolvedAddress
+import com.gpsmapcamera.app.core.overlay.MapTileProjection
+import com.gpsmapcamera.app.core.overlay.MapTileType
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 private val AccentYellow = Color(0xFFFACC15)
@@ -91,8 +116,12 @@ fun EditAddressScreen(
     detectedState: String?,
     detectedCountry: String?,
     mapThumbnail: Bitmap?,
+    initialMapType: MapTileType,
     savedAddresses: List<CustomAddress>,
     activeCustomAddressId: Long?,
+    onResolveAddressAtPoint: suspend (Double, Double) -> ResolvedAddress,
+    onLoadMapTile: suspend (Int, Int, Int, MapTileType) -> Bitmap?,
+    onSearchArea: suspend (String) -> List<AreaSearchResult>,
     onSelectDetected: () -> Unit,
     onSelectCustom: (CustomAddress) -> Unit,
     onSaveCustom: (CustomAddress) -> Unit,
@@ -106,7 +135,10 @@ fun EditAddressScreen(
             initial = editingItem!!,
             currentLatitude = currentLatitude,
             currentLongitude = currentLongitude,
-            mapThumbnail = mapThumbnail,
+            initialMapType = initialMapType,
+            onResolveAddressAtPoint = onResolveAddressAtPoint,
+            onLoadMapTile = onLoadMapTile,
+            onSearchArea = onSearchArea,
             onSave = { saved ->
                 onSaveCustom(saved)
                 editingItem = null
@@ -507,11 +539,24 @@ private fun CustomAddressEditorView(
     initial: CustomAddress,
     currentLatitude: Double,
     currentLongitude: Double,
-    mapThumbnail: Bitmap?,
+    initialMapType: MapTileType,
+    onResolveAddressAtPoint: suspend (Double, Double) -> ResolvedAddress,
+    onLoadMapTile: suspend (Int, Int, Int, MapTileType) -> Bitmap?,
+    onSearchArea: suspend (String) -> List<AreaSearchResult>,
     onSave: (CustomAddress) -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    // Locked hardware GPS coordinates: NEVER modified by panning or searching the map!
+    val lockedLat = remember(currentLatitude, initial.anchorLatitude) {
+        if (currentLatitude != 0.0) currentLatitude else initial.anchorLatitude
+    }
+    val lockedLon = remember(currentLongitude, initial.anchorLongitude) {
+        if (currentLongitude != 0.0) currentLongitude else initial.anchorLongitude
+    }
+
     var addressName by remember { mutableStateOf(initial.name) }
     var addressLine by remember { mutableStateOf(initial.addressLine) }
     var city by remember { mutableStateOf(initial.city) }
@@ -519,12 +564,59 @@ private fun CustomAddressEditorView(
     var country by remember { mutableStateOf(initial.country.ifBlank { "India" }) }
     var radiusMeters by remember { mutableIntStateOf(initial.radiusMeters) }
 
-    // Coordinates are strictly locked to real hardware GPS (cannot be manually typed!)
-    var anchorLat by remember {
-        mutableStateOf(if (initial.anchorLatitude != 0.0) initial.anchorLatitude else currentLatitude)
+    // Interactive map camera center (user can pan anywhere to inspect & auto-fill address)
+    var mapCenterLat by remember {
+        mutableDoubleStateOf(
+            when {
+                lockedLat != 0.0 -> lockedLat
+                else -> 24.8089 // Imphal fallback if GPS not locked yet
+            }
+        )
     }
-    var anchorLon by remember {
-        mutableStateOf(if (initial.anchorLongitude != 0.0) initial.anchorLongitude else currentLongitude)
+    var mapCenterLon by remember {
+        mutableDoubleStateOf(
+            when {
+                lockedLon != 0.0 -> lockedLon
+                else -> 93.9421
+            }
+        )
+    }
+    var mapZoom by remember { mutableIntStateOf(18) }
+    var mapType by remember { mutableStateOf(initialMapType) }
+    var hasUserMovedMap by remember { mutableStateOf(false) }
+    var isResolvingAddress by remember { mutableStateOf(false) }
+
+    // Area search state
+    var searchQuery by remember { mutableStateOf("") }
+    var searchResults by remember { mutableStateOf<List<AreaSearchResult>>(emptyList()) }
+    var isSearching by remember { mutableStateOf(false) }
+
+    // Automatically resolve Address / City / State / Country when user moves on the map
+    LaunchedEffect(mapCenterLat, mapCenterLon, hasUserMovedMap) {
+        if (!hasUserMovedMap) return@LaunchedEffect
+        isResolvingAddress = true
+        delay(380L)
+        val resolved = onResolveAddressAtPoint(mapCenterLat, mapCenterLon)
+        if (resolved.formattedAddress.isNotBlank() && resolved.formattedAddress != "Acquiring GPS...") {
+            addressLine = resolved.formattedAddress
+            resolved.city?.let { city = it }
+            resolved.state?.let { state = it }
+            resolved.country?.let { country = it }
+        }
+        isResolvingAddress = false
+    }
+
+    // Live area search suggestions
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.trim().length < 2) {
+            searchResults = emptyList()
+            isSearching = false
+            return@LaunchedEffect
+        }
+        isSearching = true
+        delay(350L)
+        searchResults = onSearchArea(searchQuery)
+        isSearching = false
     }
 
     val radiusOptions = listOf(25, 50, 100, 250, 500, 1000, 0)
@@ -548,11 +640,21 @@ private fun CustomAddressEditorView(
                         )
                     }
                     Text(
-                        text = if (initial.id == 0L) "Add Custom Address" else "Edit Address",
+                        text = if (initial.id == 0L) "Edit Address" else "Edit Saved Address",
                         fontSize = 19.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = TextPrimary
+                        color = TextPrimary,
+                        modifier = Modifier.weight(1f)
                     )
+                    if (isResolvingAddress) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .padding(end = 12.dp)
+                                .size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = AccentYellow
+                        )
+                    }
                 }
             }
         }
@@ -563,92 +665,258 @@ private fun CustomAddressEditorView(
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
         ) {
-            // 1. Visual Geofence Map Header with Green Radius Overlay
+            // 1. Interactive Pannable Slippy Map Header
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(190.dp)
-                    .background(Color(0xFF1E293B)),
-                contentAlignment = Alignment.Center
+                    .height(255.dp)
+                    .background(Color(0xFF1E293B))
             ) {
-                if (mapThumbnail != null) {
-                    Image(
-                        bitmap = remember(mapThumbnail) { mapThumbnail.asImageBitmap() },
-                        contentDescription = "Location preview",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val step = 36.dp.toPx()
-                        var x = 0f
-                        while (x < size.width) {
-                            drawLine(Color(0x22FFFFFF), Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
-                            x += step
+                InteractiveSlippyMap(
+                    centerLat = mapCenterLat,
+                    centerLon = mapCenterLon,
+                    lockedLat = lockedLat,
+                    lockedLon = lockedLon,
+                    zoom = mapZoom,
+                    radiusMeters = radiusMeters,
+                    mapType = mapType,
+                    onLoadMapTile = onLoadMapTile,
+                    onPanBy = { newLat, newLon ->
+                        mapCenterLat = newLat
+                        mapCenterLon = newLon
+                        hasUserMovedMap = true
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                // Top "Search for area" floating bar + dropdown
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.White,
+                        shadowElevation = 4.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "Search area",
+                                tint = Color(0xFF2563EB),
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (searchQuery.isEmpty()) {
+                                    Text(
+                                        text = "Search for area (online & offline)",
+                                        color = TextSecondary,
+                                        fontSize = 14.sp
+                                    )
+                                }
+                                BasicTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    singleLine = true,
+                                    textStyle = TextStyle(color = TextPrimary, fontSize = 14.sp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            if (isSearching) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else if (searchQuery.isNotEmpty()) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Clear search",
+                                    tint = TextSecondary,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clickable {
+                                            searchQuery = ""
+                                            searchResults = emptyList()
+                                        }
+                                )
+                            }
                         }
-                        var y = 0f
-                        while (y < size.height) {
-                            drawLine(Color(0x22FFFFFF), Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
-                            y += step
+                    }
+
+                    if (searchResults.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.White,
+                            shadowElevation = 6.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp)
+                        ) {
+                            Column {
+                                searchResults.take(5).forEachIndexed { idx, res ->
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                mapCenterLat = res.latitude
+                                                mapCenterLon = res.longitude
+                                                hasUserMovedMap = true
+                                                searchQuery = ""
+                                                searchResults = emptyList()
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            text = res.title,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (res.subtitle.isNotBlank()) {
+                                            Text(
+                                                text = res.subtitle,
+                                                fontSize = 11.sp,
+                                                color = TextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    if (idx < minOf(4, searchResults.size - 1)) {
+                                        HorizontalDivider(color = Color(0xFFF1F5F9))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
 
-                // Green geofence radius indicator circle
-                val circleFraction = when (radiusMeters) {
-                    25 -> 0.34f
-                    50 -> 0.45f
-                    100 -> 0.56f
-                    250 -> 0.68f
-                    500 -> 0.78f
-                    1000 -> 0.88f
-                    else -> 0.94f
-                }
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val radiusPx = (minOf(size.width, size.height) * 0.48f) * circleFraction
-                    drawCircle(
-                        color = Color(0x4422C55E),
-                        radius = radiusPx,
-                        center = center
-                    )
-                    drawCircle(
-                        color = Color(0xFF16A34A),
-                        radius = radiusPx,
-                        center = center,
-                        style = Stroke(width = 3.dp.toPx())
-                    )
-                }
-
-                Icon(
-                    imageVector = Icons.Rounded.LocationOn,
-                    contentDescription = "GPS Locked Pin",
-                    tint = Color(0xFFEF4444),
-                    modifier = Modifier.size(34.dp)
-                )
-
-                Row(
+                // Bottom-left Zoom + / - controls
+                Column(
                     modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 10.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Color(0xCC0F172A))
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .align(Alignment.BottomStart)
+                        .padding(start = 12.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Lock,
-                        contentDescription = null,
-                        tint = AccentYellow,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "GPS Coordinates Locked • Radius ${formatRadius(radiusMeters)}",
+                    Surface(
+                        shape = CircleShape,
                         color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                        shadowElevation = 3.dp,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clickable { if (mapZoom < 19) mapZoom++ }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Add, contentDescription = "Zoom in", tint = TextPrimary, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White,
+                        shadowElevation = 3.dp,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clickable { if (mapZoom > 13) mapZoom-- }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Remove, contentDescription = "Zoom out", tint = TextPrimary, modifier = Modifier.size(18.dp))
+                        }
+                    }
                 }
+
+                // Bottom-right Map Layer Toggle & Snap-to-Locked-GPS controls (matches screenshot)
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 12.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White,
+                        shadowElevation = 3.dp,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clickable {
+                                mapType = if (mapType == MapTileType.GOOGLE_HYBRID) {
+                                    MapTileType.GOOGLE_STREET
+                                } else {
+                                    MapTileType.GOOGLE_HYBRID
+                                }
+                            }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Layers,
+                                contentDescription = "Toggle Satellite / Street",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White,
+                        shadowElevation = 3.dp,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clickable {
+                                if (lockedLat != 0.0 || lockedLon != 0.0) {
+                                    mapCenterLat = lockedLat
+                                    mapCenterLon = lockedLon
+                                    hasUserMovedMap = true
+                                    scope.launch {
+                                        isResolvingAddress = true
+                                        val resolved = onResolveAddressAtPoint(lockedLat, lockedLon)
+                                        if (resolved.formattedAddress.isNotBlank()) {
+                                            addressLine = resolved.formattedAddress
+                                            resolved.city?.let { city = it }
+                                            resolved.state?.let { state = it }
+                                            resolved.country?.let { country = it }
+                                        }
+                                        isResolvingAddress = false
+                                    }
+                                }
+                            }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.MyLocation,
+                                contentDescription = "Snap back to locked GPS",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Helpful status hint directly under map
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFFF8FAFC))
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isResolvingAddress) {
+                        "Updating address from map..."
+                    } else {
+                        "Drag map to auto-update address • GPS coordinates stay locked"
+                    },
+                    fontSize = 11.sp,
+                    color = if (isResolvingAddress) Color(0xFF1D4ED8) else TextSecondary,
+                    fontWeight = FontWeight.Medium
+                )
             }
 
             Column(
@@ -667,7 +935,7 @@ private fun CustomAddressEditorView(
                 OutlinedTextField(
                     value = addressName,
                     onValueChange = { addressName = it },
-                    placeholder = { Text("e.g. Site A - Village Tower / Substation") },
+                    placeholder = { Text("e.g. Client - Site Pole 4") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -684,7 +952,7 @@ private fun CustomAddressEditorView(
 
                 Spacer(modifier = Modifier.height(18.dp))
 
-                // 3. Editable Address Shown on Photos
+                // 3. Address Shown on Photos (auto-updates as user moves on map, plus manually editable!)
                 Text(
                     text = "Address shown on photos",
                     fontSize = 15.sp,
@@ -696,7 +964,7 @@ private fun CustomAddressEditorView(
                 OutlinedTextField(
                     value = addressLine,
                     onValueChange = { addressLine = it },
-                    label = { Text("Address (Village / Ward / Street / Landmark)") },
+                    label = { Text("Address") },
                     minLines = 2,
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth(),
@@ -715,7 +983,7 @@ private fun CustomAddressEditorView(
                     OutlinedTextField(
                         value = city,
                         onValueChange = { city = it },
-                        label = { Text("City / Village") },
+                        label = { Text("City") },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -754,15 +1022,15 @@ private fun CustomAddressEditorView(
 
                 // 4. Map Coordinates (Strictly Read-Only / Hardware GPS Locked)
                 Text(
-                    text = "Map coordinates (Locked)",
+                    text = "Map coordinates",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary
                 )
                 Spacer(modifier = Modifier.height(6.dp))
 
-                val coordDisplay = if (anchorLat != 0.0 || anchorLon != 0.0) {
-                    String.format(Locale.US, "%.6f, %.6f", anchorLat, anchorLon)
+                val coordDisplay = if (lockedLat != 0.0 || lockedLon != 0.0) {
+                    String.format(Locale.US, "%.6f, %.6f", lockedLat, lockedLon)
                 } else {
                     "Waiting for hardware GPS lock..."
                 }
@@ -790,7 +1058,7 @@ private fun CustomAddressEditorView(
                         color = Color(0xFF334155),
                         modifier = Modifier.weight(1f)
                     )
-                    if (anchorLat != 0.0 || anchorLon != 0.0) {
+                    if (lockedLat != 0.0 || lockedLon != 0.0) {
                         IconButton(
                             onClick = {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -811,41 +1079,10 @@ private fun CustomAddressEditorView(
 
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Coordinates are locked to hardware GPS so stamped photos always record authentic location.",
+                    text = "GPS coordinates stay locked to real device location even when moving on the map.",
                     fontSize = 11.sp,
                     color = TextSecondary
                 )
-
-                if (initial.id > 0L && (currentLatitude != 0.0 || currentLongitude != 0.0)) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFFEFF6FF))
-                            .border(1.dp, Color(0xFFBFDBFE), RoundedCornerShape(8.dp))
-                            .clickable {
-                                anchorLat = currentLatitude
-                                anchorLon = currentLongitude
-                                Toast.makeText(context, "Updated area center to current live GPS", Toast.LENGTH_SHORT).show()
-                            }
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MyLocation,
-                            contentDescription = null,
-                            tint = Color(0xFF1D4ED8),
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Move area center to my current live GPS",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF1D4ED8)
-                        )
-                    }
-                }
 
                 Spacer(modifier = Modifier.height(18.dp))
 
@@ -918,8 +1155,8 @@ private fun CustomAddressEditorView(
                                 city = city.trim(),
                                 state = state.trim(),
                                 country = country.trim().ifBlank { "India" },
-                                anchorLatitude = anchorLat,
-                                anchorLongitude = anchorLon,
+                                anchorLatitude = lockedLat,
+                                anchorLongitude = lockedLon,
                                 radiusMeters = radiusMeters
                             )
                         )
@@ -943,6 +1180,147 @@ private fun CustomAddressEditorView(
 
                 Spacer(modifier = Modifier.height(16.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun InteractiveSlippyMap(
+    centerLat: Double,
+    centerLon: Double,
+    lockedLat: Double,
+    lockedLon: Double,
+    zoom: Int,
+    radiusMeters: Int,
+    mapType: MapTileType,
+    onLoadMapTile: suspend (Int, Int, Int, MapTileType) -> Bitmap?,
+    onPanBy: (Double, Double) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current.density
+    val tilePx = 256f * density * 1.15f
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    val loadedTiles = remember { mutableStateMapOf<String, Bitmap?>() }
+
+    // Keep fresh reference to latest centerLat/Lon without restarting pointerInput mid-drag!
+    val currentCenterLat by rememberUpdatedState(centerLat)
+    val currentCenterLon by rememberUpdatedState(centerLon)
+
+    val (centerWorldX, centerWorldY) = MapTileProjection.latLonToWorldPx(centerLat, centerLon, zoom, tilePx)
+
+    val halfW = viewport.width / 2.0
+    val halfH = viewport.height / 2.0
+    val minTx = floor((centerWorldX - halfW) / tilePx).toInt()
+    val maxTx = floor((centerWorldX + halfW) / tilePx).toInt()
+    val minTy = floor((centerWorldY - halfH) / tilePx).toInt()
+    val maxTy = floor((centerWorldY + halfH) / tilePx).toInt()
+
+    LaunchedEffect(minTx, maxTx, minTy, maxTy, zoom, mapType, viewport) {
+        if (viewport.width <= 0 || viewport.height <= 0) return@LaunchedEffect
+        for (ty in minTy..maxTy) {
+            for (tx in minTx..maxTx) {
+                val key = "${mapType.name}_${zoom}_${tx}_${ty}"
+                if (!loadedTiles.containsKey(key)) {
+                    launch {
+                        val bmp = onLoadMapTile(tx, ty, zoom, mapType)
+                        if (bmp != null) {
+                            loadedTiles[key] = bmp
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .onSizeChanged { viewport = it }
+            .pointerInput(zoom, tilePx) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    val (wx, wy) = MapTileProjection.latLonToWorldPx(
+                        currentCenterLat, currentCenterLon, zoom, tilePx
+                    )
+                    val (nextLat, nextLon) = MapTileProjection.worldPxToLatLon(
+                        wx - dragAmount.x, wy - dragAmount.y, zoom, tilePx
+                    )
+                    onPanBy(nextLat, nextLon)
+                }
+            }
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            // Subtle offline grid canvas behind tiles
+            val gridStep = 36.dp.toPx()
+            var gx = 0f
+            while (gx < size.width) {
+                drawLine(Color(0x18FFFFFF), Offset(gx, 0f), Offset(gx, size.height), strokeWidth = 1f)
+                gx += gridStep
+            }
+            var gy = 0f
+            while (gy < size.height) {
+                drawLine(Color(0x18FFFFFF), Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1f)
+                gy += gridStep
+            }
+
+            // Render visible Google Street/Satellite tiles
+            if (size.width > 0 && size.height > 0) {
+                val tileSizeInt = tilePx.roundToInt().coerceAtLeast(1)
+                for (ty in minTy..maxTy) {
+                    for (tx in minTx..maxTx) {
+                        val key = "${mapType.name}_${zoom}_${tx}_${ty}"
+                        val bmp = loadedTiles[key] ?: continue
+                        val left = ((tx * tilePx) - (centerWorldX - size.width / 2.0)).roundToInt()
+                        val top = ((ty * tilePx) - (centerWorldY - size.height / 2.0)).roundToInt()
+                        drawImage(
+                            image = bmp.asImageBitmap(),
+                            dstOffset = IntOffset(left, top),
+                            dstSize = IntSize(tileSizeInt + 1, tileSizeInt + 1)
+                        )
+                    }
+                }
+            }
+
+            // Locked Hardware GPS red pin marker (shows physical position on the map as user pans!)
+            if (lockedLat != 0.0 || lockedLon != 0.0) {
+                val (gpsWx, gpsWy) = MapTileProjection.latLonToWorldPx(lockedLat, lockedLon, zoom, tilePx)
+                val pinX = (gpsWx - (centerWorldX - size.width / 2.0)).toFloat()
+                val pinY = (gpsWy - (centerWorldY - size.height / 2.0)).toFloat()
+                if (pinX in -40f..(size.width + 40f) && pinY in -40f..(size.height + 40f)) {
+                    drawCircle(Color.White, radius = 9.dp.toPx(), center = Offset(pinX, pinY))
+                    drawCircle(Color(0xFFDC2626), radius = 6.5.dp.toPx(), center = Offset(pinX, pinY))
+                }
+            }
+
+            // Center Green Geofence Circle (scaled cleanly to radiusMeters at current map zoom)
+            val mpp = MapTileProjection.metersPerPixel(centerLat, zoom, tilePx).coerceAtLeast(0.05)
+            val effectiveRadiusM = if (radiusMeters > 0) radiusMeters.toDouble() else 120.0
+            val geofencePx = (effectiveRadiusM / mpp).toFloat()
+                .coerceIn(22.dp.toPx(), minOf(size.width, size.height) * 0.44f)
+
+            drawCircle(
+                color = Color(0x4022C55E),
+                radius = geofencePx,
+                center = center
+            )
+            drawCircle(
+                color = Color(0xFF16A34A),
+                radius = geofencePx,
+                center = center,
+                style = Stroke(width = 2.5.dp.toPx())
+            )
+
+            // Center Yellow Target Crosshair (shows which building/street is being reverse-geocoded)
+            drawCircle(
+                color = Color(0xFFFACC15),
+                radius = 7.dp.toPx(),
+                center = center,
+                style = Stroke(width = 2.5.dp.toPx())
+            )
+            drawCircle(
+                color = Color(0xFFFACC15),
+                radius = 2.5.dp.toPx(),
+                center = center
+            )
         }
     }
 }

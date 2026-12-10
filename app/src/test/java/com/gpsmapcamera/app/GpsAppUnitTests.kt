@@ -211,4 +211,17 @@ class GpsAppUnitTests {
         )
         assertEquals(2L, atB?.id)
     }
+
+    @Test
+    fun testMapTileProjection_RoundTripAndOfflineSearch() {
+        val lat = 24.8089
+        val lon = 93.9421
+        val (wx, wy) = com.gpsmapcamera.app.core.overlay.MapTileProjection.latLonToWorldPx(lat, lon, 18, 256f)
+        val (rLat, rLon) = com.gpsmapcamera.app.core.overlay.MapTileProjection.worldPxToLatLon(wx, wy, 18, 256f)
+        assertEquals(lat, rLat, 0.0001)
+        assertEquals(lon, rLon, 0.0001)
+
+        val searchResults = com.gpsmapcamera.app.core.geocoder.NortheastOfflineDatabase.searchPlaces("Ukhrul")
+        assertTrue("Offline search must find Ukhrul", searchResults.any { it.state == "Manipur" })
+    }
 }
