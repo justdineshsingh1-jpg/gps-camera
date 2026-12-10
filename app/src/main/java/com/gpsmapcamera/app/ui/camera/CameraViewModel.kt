@@ -26,6 +26,7 @@ import com.gpsmapcamera.app.core.overlay.MapTileManager
 import com.gpsmapcamera.app.core.overlay.MapTileType
 import com.gpsmapcamera.app.core.overlay.PhotoStampRenderer
 import com.gpsmapcamera.app.core.overlay.StampPreview
+import com.gpsmapcamera.app.core.settings.AppSettings
 import com.gpsmapcamera.app.core.settings.AppSettingsRepository
 import com.gpsmapcamera.app.core.settings.AppThemeMode
 import com.gpsmapcamera.app.core.settings.FlashOption
@@ -256,8 +257,9 @@ class CameraViewModel @Inject constructor(
             }
         }
 
-        // Sync persisted user settings from DataStore
+        // Sync persisted user settings from DataStore (only apply changed fields cleanly)
         viewModelScope.launch {
+            var lastSettings: AppSettings? = null
             settingsRepository.settingsFlow.collect { s ->
                 val mappedFlash = when (s.flashOption) {
                     FlashOption.AUTO -> AppFlashMode.AUTO
@@ -265,14 +267,29 @@ class CameraViewModel @Inject constructor(
                     FlashOption.TORCH -> AppFlashMode.TORCH
                     FlashOption.OFF -> AppFlashMode.OFF
                 }
-                applyFlashToController(mappedFlash)
-                cameraController.setNightMode(s.isNightMode)
-                cameraController.setExposureCompensation(s.exposureCompensation)
-                cameraController.setOrientationLock(s.stampOrientation)
-                cameraController.setVideoQuality(s.videoQuality)
-                cameraController.setPhotoJpegQuality(s.photoQuality.jpegQuality)
+                if (lastSettings == null || lastSettings?.flashOption != s.flashOption) {
+                    applyFlashToController(mappedFlash)
+                }
+                if (lastSettings == null || lastSettings?.isNightMode != s.isNightMode) {
+                    cameraController.setNightMode(s.isNightMode)
+                }
+                if (lastSettings == null || lastSettings?.exposureCompensation != s.exposureCompensation) {
+                    cameraController.setExposureCompensation(s.exposureCompensation)
+                }
+                if (lastSettings == null || lastSettings?.stampOrientation != s.stampOrientation) {
+                    cameraController.setOrientationLock(s.stampOrientation)
+                }
+                if (lastSettings == null || lastSettings?.videoQuality != s.videoQuality) {
+                    cameraController.setVideoQuality(s.videoQuality)
+                }
+                if (lastSettings == null || lastSettings?.photoQuality != s.photoQuality) {
+                    cameraController.setPhotoJpegQuality(s.photoQuality.jpegQuality)
+                }
 
-                val prev = _uiState.value
+                val prevMode = lastSettings?.connectivityMode
+                val prevTile = lastSettings?.mapTileType
+                lastSettings = s
+
                 _uiState.update {
                     it.copy(
                         appTheme = s.appTheme,
@@ -291,7 +308,9 @@ class CameraViewModel @Inject constructor(
                     )
                 }
 
-                if (prev.connectivityMode != s.connectivityMode || prev.mapTileType != s.mapTileType) {
+                if ((prevMode != null && prevMode != s.connectivityMode) ||
+                    (prevTile != null && prevTile != s.mapTileType)
+                ) {
                     val gps = _uiState.value.gpsData
                     if (gps.latitude != 0.0 || gps.longitude != 0.0) {
                         checkAndTriggerGeocoding(gps.latitude, gps.longitude, force = true)
@@ -380,7 +399,27 @@ class CameraViewModel @Inject constructor(
     }
 
     fun setFlashOption(flash: FlashOption) {
-        viewModelScope.launch { settingsRepository.setFlashOption(flash) }
+        val effectiveFlash = if (flash == FlashOption.TORCH && !cameraController.hasFlashUnit()) {
+            FlashOption.OFF
+        } else {
+            flash
+        }
+        val mapped = when (effectiveFlash) {
+            FlashOption.AUTO -> AppFlashMode.AUTO
+            FlashOption.ON -> AppFlashMode.ON
+            FlashOption.TORCH -> AppFlashMode.TORCH
+            FlashOption.OFF -> AppFlashMode.OFF
+        }
+        applyFlashToController(mapped)
+        val notice = when {
+            flash == FlashOption.TORCH && effectiveFlash != FlashOption.TORCH -> "Front camera has no LED torch"
+            mapped == AppFlashMode.AUTO -> "Flash: Auto"
+            mapped == AppFlashMode.ON -> "Flash: On"
+            mapped == AppFlashMode.TORCH -> "Torch: ON"
+            else -> "Flash: Off"
+        }
+        _uiState.update { it.copy(flashMode = mapped, errorMessage = notice) }
+        viewModelScope.launch { settingsRepository.setFlashOption(effectiveFlash) }
     }
 
     fun setNightModeEnabled(enabled: Boolean) {
@@ -506,6 +545,7 @@ class CameraViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 cameraController.initializeCamera(lifecycleOwner, previewView)
+                applyFlashToController(_uiState.value.flashMode)
                 _uiState.update {
                     it.copy(
                         minZoomRatio = cameraController.minZoomRatio,
@@ -521,6 +561,11 @@ class CameraViewModel @Inject constructor(
     fun switchCamera(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
         if (_uiState.value.isRecording) return
         cameraController.switchCamera(lifecycleOwner, previewView)
+        if (cameraController.lensFacing == CameraSelector.LENS_FACING_FRONT && _uiState.value.flashMode == AppFlashMode.TORCH) {
+            setFlashOption(FlashOption.AUTO)
+        } else {
+            applyFlashToController(_uiState.value.flashMode)
+        }
         _uiState.update {
             it.copy(
                 currentZoomRatio = 1.0f,
@@ -544,30 +589,36 @@ class CameraViewModel @Inject constructor(
     private fun applyFlashToController(mode: AppFlashMode) {
         when (mode) {
             AppFlashMode.AUTO -> {
-                cameraController.setFlashMode(ImageCapture.FLASH_MODE_AUTO)
                 cameraController.toggleTorch(false)
+                cameraController.setFlashMode(ImageCapture.FLASH_MODE_AUTO)
             }
             AppFlashMode.ON -> {
-                cameraController.setFlashMode(ImageCapture.FLASH_MODE_ON)
                 cameraController.toggleTorch(false)
+                cameraController.setFlashMode(ImageCapture.FLASH_MODE_ON)
             }
             AppFlashMode.TORCH -> {
                 cameraController.setFlashMode(ImageCapture.FLASH_MODE_OFF)
                 cameraController.toggleTorch(true)
             }
             AppFlashMode.OFF -> {
-                cameraController.setFlashMode(ImageCapture.FLASH_MODE_OFF)
                 cameraController.toggleTorch(false)
+                cameraController.setFlashMode(ImageCapture.FLASH_MODE_OFF)
             }
         }
     }
 
     fun cycleFlashMode() {
-        val nextOption = when (_uiState.value.flashMode) {
-            AppFlashMode.AUTO -> FlashOption.ON
-            AppFlashMode.ON -> FlashOption.TORCH
-            AppFlashMode.TORCH -> FlashOption.OFF
-            AppFlashMode.OFF -> FlashOption.AUTO
+        val state = _uiState.value
+        val nextOption = if (state.cameraMode == CameraMode.VIDEO) {
+            // In Video mode, toggle directly between Torch Light ON and OFF
+            if (state.flashMode == AppFlashMode.TORCH) FlashOption.OFF else FlashOption.TORCH
+        } else {
+            when (state.flashMode) {
+                AppFlashMode.AUTO -> FlashOption.ON
+                AppFlashMode.ON -> if (cameraController.hasFlashUnit()) FlashOption.TORCH else FlashOption.OFF
+                AppFlashMode.TORCH -> FlashOption.OFF
+                AppFlashMode.OFF -> FlashOption.AUTO
+            }
         }
         setFlashOption(nextOption)
     }

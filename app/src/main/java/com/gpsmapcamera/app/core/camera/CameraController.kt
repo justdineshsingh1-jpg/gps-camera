@@ -9,6 +9,8 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
 import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.util.Range
 import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2CameraInfo
@@ -102,6 +104,10 @@ class CameraController @Inject constructor(
     private val _zoomRange = MutableStateFlow(1.0f to 10.0f)
     val zoomRange: StateFlow<Pair<Float, Float>> = _zoomRange.asStateFlow()
     private var observedCamera: Camera? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val torchRetryRunnable = Runnable {
+        applyTorchToCamera(isTorchEnabled)
+    }
     private val zoomObserver = Observer<ZoomState> {
         _zoomRange.value = minZoomRatio to maxZoomRatio
     }
@@ -182,9 +188,14 @@ class CameraController @Inject constructor(
         lifecycleOwner.lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onResume(owner: LifecycleOwner) {
                 orientationEventListener?.enable()
+                if (isTorchEnabled) {
+                    mainHandler.removeCallbacks(torchRetryRunnable)
+                    mainHandler.postDelayed(torchRetryRunnable, 180L)
+                }
             }
             override fun onPause(owner: LifecycleOwner) {
                 orientationEventListener?.disable()
+                mainHandler.removeCallbacks(torchRetryRunnable)
             }
         })
         orientationEventListener?.enable()
@@ -363,12 +374,19 @@ class CameraController @Inject constructor(
             _zoomRange.value = minZoomRatio to maxZoomRatio
             applyZoomDirectly(desiredZoomRatio)
             setExposureCompensation(currentExposureStep)
+            imageCapture?.flashMode = flashMode
+            mainHandler.removeCallbacks(torchRetryRunnable)
+            applyTorchToCamera(isTorchEnabled)
             if (isTorchEnabled) {
-                camera?.cameraControl?.enableTorch(true)
+                mainHandler.postDelayed(torchRetryRunnable, 180L)
             }
         } catch (e: Exception) {
             e.printStackTrace()
         }
+    }
+
+    fun hasFlashUnit(): Boolean {
+        return camera?.cameraInfo?.hasFlashUnit() ?: (lensFacing == CameraSelector.LENS_FACING_BACK)
     }
 
     fun switchCamera(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
@@ -379,7 +397,9 @@ class CameraController @Inject constructor(
         }
         desiredZoomRatio = 1.0f
         usingUltraWideLens = false
-        isTorchEnabled = false
+        if (lensFacing == CameraSelector.LENS_FACING_FRONT) {
+            isTorchEnabled = false
+        }
         bindCameraUseCases(lifecycleOwner, previewView)
     }
 
@@ -390,7 +410,27 @@ class CameraController @Inject constructor(
 
     fun toggleTorch(enable: Boolean) {
         isTorchEnabled = enable
-        camera?.cameraControl?.enableTorch(enable)
+        mainHandler.removeCallbacks(torchRetryRunnable)
+        applyTorchToCamera(enable)
+        if (enable) {
+            // Secondary confirmation after Camera2 control session settles
+            mainHandler.postDelayed(torchRetryRunnable, 150L)
+        }
+    }
+
+    private fun applyTorchToCamera(enable: Boolean) {
+        val cam = camera ?: return
+        try {
+            if (enable && !cam.cameraInfo.hasFlashUnit()) return
+            val future = cam.cameraControl.enableTorch(enable)
+            future.addListener({
+                try {
+                    future.get()
+                } catch (_: Exception) {
+                }
+            }, ContextCompat.getMainExecutor(context))
+        } catch (_: Exception) {
+        }
     }
 
     fun setNightMode(enable: Boolean, lifecycleOwner: LifecycleOwner? = null, previewView: PreviewView? = null) {
@@ -532,6 +572,9 @@ class CameraController @Inject constructor(
                 object : ImageCapture.OnImageCapturedCallback() {
                     override fun onCaptureSuccess(image: ImageProxy) {
                         restoreVolume()
+                        if (isTorchEnabled) {
+                            mainHandler.postDelayed(torchRetryRunnable, 120L)
+                        }
                         try {
                             val rotationDegrees = image.imageInfo.rotationDegrees
                             val bitmap = imageProxyToBitmap(image, rotationDegrees, lensFacing == CameraSelector.LENS_FACING_FRONT)
@@ -551,6 +594,9 @@ class CameraController @Inject constructor(
                             return
                         }
                         restoreVolume()
+                        if (isTorchEnabled) {
+                            mainHandler.postDelayed(torchRetryRunnable, 120L)
+                        }
                         val recovered = fallbackBitmap?.let { rotateFallbackIfNeeded(it) }
                             ?: Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
                         if (continuation.isActive) continuation.resume(recovered)

@@ -166,7 +166,8 @@ fun CameraScreen(
 
     LaunchedEffect(uiState.errorMessage) {
         uiState.errorMessage?.let { error ->
-            snackbarHostState.showSnackbar(error)
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(error, duration = androidx.compose.material3.SnackbarDuration.Short)
             viewModel.clearErrorMessage()
         }
     }
